@@ -10,7 +10,7 @@ from typing import Optional
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import Cookie, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,6 +22,14 @@ from app.classifier import (
     hamming_distance_hex,
 )
 from app.db import IMG_DIR, OTA_DIR, THUMB_DIR, get_conn, init_db
+from app.experiments import (
+    APP_ENV,
+    EXPERIMENTS,
+    assign_variants,
+    get_ab_summary,
+    init_ab_tables,
+    record_ab_event,
+)
 
 load_dotenv()
 
@@ -37,6 +45,7 @@ STATIC_DIR.mkdir(parents=True, exist_ok=True)
 (STATIC_DIR / "samples").mkdir(parents=True, exist_ok=True)
 
 init_db()
+init_ab_tables()
 classifier = GoogleBirdClassifier()
 
 app = FastAPI(title="AvianLens S3 Smart Bird Feeder API", version="1.1.0")
@@ -153,7 +162,56 @@ def web_app_dashboard():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "version": "1.1.0", "min_confidence": DEFAULT_MIN_CONFIDENCE}
+    return {
+        "status": "ok",
+        "version": "1.2.0",
+        "env": APP_ENV,
+        "min_confidence": DEFAULT_MIN_CONFIDENCE,
+    }
+
+
+# ============================================================================
+# A/B TESTING & FEATURE FLAGS (PROD/DEV SEGREGATED)
+# ============================================================================
+@app.get("/api/v1/experiments")
+def get_experiments(
+    response: Response,
+    avianlens_vid: Optional[str] = Cookie(default=None),
+):
+    vid = avianlens_vid or uuid.uuid4().hex[:16]
+    if not avianlens_vid:
+        response.set_cookie(
+            key="avianlens_vid",
+            value=vid,
+            max_age=60 * 60 * 24 * 90,
+            httponly=False,
+            samesite="lax",
+        )
+    return {
+        "env": APP_ENV,
+        "is_dev": APP_ENV == "dev",
+        "visitor_id": vid,
+        "variants": assign_variants(vid),
+        "definitions": EXPERIMENTS,
+    }
+
+
+class AbEventPayload(BaseModel):
+    visitor_id: str
+    experiment: str
+    variant: str
+    event_name: str
+
+
+@app.post("/api/v1/experiments/event")
+def post_ab_event(body: AbEventPayload):
+    record_ab_event(body.visitor_id, body.experiment, body.variant, body.event_name)
+    return {"status": "recorded"}
+
+
+@app.get("/api/v1/experiments/summary")
+def ab_metrics_summary():
+    return {"env": APP_ENV, "summary": get_ab_summary()}
 
 
 @app.get("/api/v1/ota/{filename}")

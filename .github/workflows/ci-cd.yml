@@ -1,0 +1,94 @@
+name: AvianLens S3 — CI/CD Pipeline (Dev & Prod)
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+
+jobs:
+  # 1. Backend API + 85% Confidence Gate + A/B Experiment Tests
+  backend-ci:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies
+        run: pip install --no-cache-dir -r requirements.txt
+      - name: Download Google AIY Birds V1 LiteRT model
+        run: ./download_models.sh
+      - name: Run pytest suite
+        env:
+          APP_ENV: dev
+          MIN_BIRD_CONFIDENCE: "0.85"
+        run: pytest -v
+
+  # 2. Frontend JS Syntax Verification (Catches UI typos before deploy!)
+  frontend-ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check frontend JavaScript syntax
+        run: |
+          node --check backend/app/static/app.js
+          node --check backend/app/static/cad_viewer.js
+
+  # 3. ESP32-S3 Firmware Build Gate (Runs when firmware/ changes)
+  firmware-ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install PlatformIO CLI
+        run: pip install --no-cache-dir platformio
+      - name: Compile ESP32-S3 production & demo targets
+        working-directory: firmware
+        run: |
+          pio run -e christmas_demo
+          pio run -e seeed_xiao_esp32s3
+
+  # 4. Auto-Deploy to DEV / STAGING (on push to `dev` after ALL CI checks pass)
+  deploy-dev:
+    needs: [backend-ci, frontend-ci, firmware-ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    environment: development
+    steps:
+      - name: Trigger Render Dev Deploy Hook (if configured)
+        env:
+          HOOK_URL: ${{ secrets.RENDER_DEV_DEPLOY_HOOK }}
+        run: |
+          if [ -n "$HOOK_URL" ]; then
+            curl -f -X POST "$HOOK_URL"
+          else
+            echo "RENDER_DEV_DEPLOY_HOOK not set — skipping webhook (Render auto-deploys from dev branch if enabled)."
+          fi
+
+  # 5. Auto-Deploy to PRODUCTION (on merge to `main` after ALL CI checks pass)
+  deploy-prod:
+    needs: [backend-ci, frontend-ci, firmware-ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Trigger Render Prod Deploy Hook (if configured)
+        env:
+          HOOK_URL: ${{ secrets.RENDER_PROD_DEPLOY_HOOK }}
+        run: |
+          if [ -n "$HOOK_URL" ]; then
+            curl -f -X POST "$HOOK_URL"
+          else
+            echo "RENDER_PROD_DEPLOY_HOOK not set — skipping webhook (Render auto-deploys from main branch if enabled)."
+          fi

@@ -13,6 +13,29 @@ def _make_dummy_jpeg(color=(180, 40, 40)) -> bytes:
     return buf.getvalue()
 
 
+def test_ab_experiments_bucketing_and_events():
+    r = client.get("/api/v1/experiments")
+    assert r.status_code == 200
+    data = r.json()
+    assert "visitor_id" in data
+    assert data["variants"]["confidence_display"] in ("A", "B")
+    assert data["variants"]["feed_layout"] in ("A", "B")
+
+    ev = client.post(
+        "/api/v1/experiments/event",
+        json={
+            "visitor_id": data["visitor_id"],
+            "experiment": "confidence_display",
+            "variant": data["variants"]["confidence_display"],
+            "event_name": "page_view",
+        },
+    )
+    assert ev.status_code == 200
+    summary = client.get("/api/v1/experiments/summary")
+    assert summary.status_code == 200
+    assert len(summary.json()["summary"]) >= 1
+
+
 def test_health():
     r = client.get("/health")
     assert r.status_code == 200
