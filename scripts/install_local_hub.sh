@@ -2,36 +2,44 @@
 set -euo pipefail
 
 # ============================================================================
-# AvianLens S3 — One-Command Local Home-Wi-Fi Hub Installer (Raspberry Pi / Linux)
-# Configures mDNS hostname "avianlens.local", lightweight Python venv + Google
-# AIY Vision Birds V1 LiteRT (~150 MB), and an auto-starting systemd service.
-#
-# Usage on a fresh Raspberry Pi (connected to that home's Wi-Fi):
-#   git clone https://github.com/speedmonster45/birdhouse.git ~/avianlens
-#   cd ~/avianlens && sudo ./scripts/install_local_hub.sh
+# AvianLens S3 — Turnkey Local Home-Wi-Fi Hub Installer (Raspberry Pi / Linux)
+# Supports direct pipe install from your Render portal:
+#   curl -fsSL https://avianlens-prod.onrender.com/install.sh | sudo bash
 # ============================================================================
 
 if [ "${EUID:-$(id -u)}" -ne 0 ]; then
-  echo "Please run with sudo: sudo ./scripts/install_local_hub.sh"
+  echo "Please run with sudo: curl -fsSL https://avianlens-prod.onrender.com/install.sh | sudo bash"
   exit 1
 fi
 
 APP_USER="${SUDO_USER:-pi}"
-REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-BACKEND_DIR="$REPO_DIR/backend"
+if ! id "$APP_USER" >/dev/null 2>&1; then APP_USER="root"; fi
+REPO_URL="https://github.com/speedmonster45/birdhouse.git"
+INSTALL_DIR="/opt/avianlens"
+BACKEND_DIR="$INSTALL_DIR/backend"
 
-echo "[1/5] Installing system packages + Avahi mDNS (for http://avianlens.local:8000)..."
+echo "[1/6] Installing system packages + Avahi mDNS (http://avianlens.local:8000)..."
 apt-get update -qq
-apt-get install -y -qq avahi-daemon python3-venv python3-pip curl
+apt-get install -y -qq git avahi-daemon python3-venv python3-pip curl
 
-echo "[2/5] Setting local mDNS hostname to 'avianlens' (avianlens.local)..."
+echo "[2/6] Configuring local mDNS hostname 'avianlens.local'..."
 hostnamectl set-hostname avianlens || echo "avianlens" > /etc/hostname
 if ! grep -q "127.0.1.1.*avianlens" /etc/hosts; then
   echo "127.0.1.1 avianlens" >> /etc/hosts
 fi
 systemctl enable --now avahi-daemon
 
-echo "[3/5] Creating lightweight Python virtual environment & downloading Bird V1 model..."
+echo "[3/6] Fetching latest production AvianLens release (main branch)..."
+if [ -d "$INSTALL_DIR/.git" ]; then
+  git -C "$INSTALL_DIR" fetch origin main
+  git -C "$INSTALL_DIR" checkout main
+  git -C "$INSTALL_DIR" pull --ff-only origin main
+else
+  git clone --branch main --single-branch "$REPO_URL" "$INSTALL_DIR"
+fi
+chown -R "$APP_USER":"$APP_USER" "$INSTALL_DIR"
+
+echo "[4/6] Setting up lightweight Python venv & Google AIY Birds V1 LiteRT (~150 MB)..."
 sudo -u "$APP_USER" bash -c "
   cd '$BACKEND_DIR'
   python3 -m venv .venv
@@ -45,10 +53,10 @@ sudo -u "$APP_USER" bash -c "
   fi
 "
 
-echo "[4/5] Installing auto-starting systemd service (avianlens.service)..."
+echo "[5/6] Installing auto-starting systemd service + nightly 3 AM OTA firmware sync..."
 cat >/etc/systemd/system/avianlens.service <<EOF
 [Unit]
-Description=AvianLens S3 Smart Bird Feeder Local Hub
+Description=AvianLens S3 Local Home-Wi-Fi Bird Feeder Hub
 After=network-online.target avahi-daemon.service
 Wants=network-online.target
 
@@ -68,13 +76,37 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
 
-echo "[5/5] Starting AvianLens local hub..."
+cat >/etc/systemd/system/avianlens-ota-sync.service <<EOF
+[Unit]
+Description=AvianLens S3 Nightly GitHub OTA Firmware Cache Sync
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/curl -fsS -X POST http://127.0.0.1:8000/api/v1/admin/sync-ota -H "X-Api-Key: dev-feeder-key"
+EOF
+
+cat >/etc/systemd/system/avianlens-ota-sync.timer <<EOF
+[Unit]
+Description=Run AvianLens OTA Firmware Sync nightly at 3:15 AM
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=1800
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+echo "[6/6] Starting AvianLens Hub & Nightly OTA Sync Timer..."
 systemctl daemon-reload
-systemctl enable --now avianlens.service
+systemctl enable --now avianlens.service avianlens-ota-sync.timer
 
 echo ""
 echo "=================================================================="
-echo " AvianLens S3 Local Home Hub is LIVE!"
-echo " Open on ANY phone/laptop on this Wi-Fi: http://avianlens.local:8000"
-echo " Point this home's ESP32-S3 feeder API URL to: http://avianlens.local:8000"
+echo " AvianLens S3 Local Hub is LIVE!"
+echo " 1. Open on any device on this Wi-Fi: http://avianlens.local:8000"
+echo " 2. Point your ESP32-S3 feeder API URL to: http://avianlens.local:8000"
+echo " 3. Nightly OTA firmware sync is enabled automatically."
 echo "=================================================================="

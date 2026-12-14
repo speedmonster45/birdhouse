@@ -1,8 +1,10 @@
 import io
+import json
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.main import API_KEY, app
+import app.main as main_mod
+from app.main import API_KEY, app, _resolve_ota_url
 
 client = TestClient(app)
 
@@ -99,3 +101,42 @@ def test_full_sighting_and_correction_flow():
     )
     assert hb.status_code == 200
     assert hb.json()["snapshot_requested"] is True
+
+
+def test_hub_install_portal_and_script():
+    r = client.get("/install")
+    assert r.status_code == 200
+    assert "install.sh" in r.text
+    assert "avianlens.local" in r.text
+
+    s = client.get("/install.sh")
+    assert s.status_code == 200
+    assert "avianlens.service" in s.text
+    assert "avianlens-ota-sync.timer" in s.text
+
+
+def test_ota_battery_guard_and_variant_matching(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_mod, "OTA_DIR", tmp_path)
+    monkeypatch.setattr(main_mod, "OTA_TARGET_VERSION", "")
+
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"version": "1.2.0", "min_battery_mv": 3800}),
+        encoding="utf-8",
+    )
+    (tmp_path / "avianlens-1.2.0-xmas.bin").write_bytes(b"fake-bin-xmas")
+    (tmp_path / "avianlens-1.2.0-vl53l1x.bin").write_bytes(b"fake-bin-vl53l1x")
+
+    # Safety Guard: low battery (< 3800 mV) defers OTA
+    assert _resolve_ota_url("1.0.0-xmas", "http://avianlens.local:8000", battery_mv=3650) is None
+
+    # Healthy battery gets variant-matched binary
+    url_xmas = _resolve_ota_url("1.0.0-xmas", "http://avianlens.local:8000", battery_mv=4050)
+    assert url_xmas == "http://avianlens.local:8000/api/v1/ota/avianlens-1.2.0-xmas.bin"
+
+    # USB-powered (battery_mv == 0) is allowed to flash
+    url_usb = _resolve_ota_url("1.0.0", "http://avianlens.local:8000", battery_mv=0)
+    assert url_usb == "http://avianlens.local:8000/api/v1/ota/avianlens-1.2.0-vl53l1x.bin"
+
+    # Already up-to-date firmware returns None
+    assert _resolve_ota_url("1.2.0-xmas", "http://avianlens.local:8000", battery_mv=4100) is None
+

@@ -12,7 +12,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import Cookie, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -89,12 +89,29 @@ def _increment_rejected(device_id: str) -> None:
         )
 
 
-def _resolve_ota_url(current_fw: str, base_url: str) -> Optional[str]:
-    if not OTA_TARGET_VERSION or current_fw == OTA_TARGET_VERSION:
+def _resolve_ota_url(current_fw: str, base_url: str, battery_mv: int = 4100) -> Optional[str]:
+    # Safety Guard #1: Never flash OTA when battery is low (< 3800 mV) unless USB-powered (battery_mv == 0)
+    if battery_mv > 0 and battery_mv < 3800:
         return None
-    ota_file = OTA_DIR / f"{OTA_TARGET_VERSION}.bin"
-    if ota_file.exists():
-        return f"{base_url}/api/v1/ota/{OTA_TARGET_VERSION}.bin"
+    target_ver = OTA_TARGET_VERSION
+    manifest_file = OTA_DIR / "manifest.json"
+    if not target_ver and manifest_file.exists():
+        try:
+            m = json.loads(manifest_file.read_text(encoding="utf-8"))
+            target_ver = str(m.get("version", "")).strip()
+        except Exception:
+            target_ver = ""
+    if not target_ver or current_fw.startswith(target_ver):
+        return None
+    # Match hardware build flavor if present
+    variant = "xmas" if "xmas" in current_fw else ("vl53l0x" if "vl53l0x" in current_fw else "vl53l1x")
+    candidates = [
+        OTA_DIR / f"avianlens-{target_ver}-{variant}.bin",
+        OTA_DIR / f"{target_ver}.bin",
+    ]
+    for f in candidates:
+        if f.exists():
+            return f"{base_url}/api/v1/ota/{f.name}"
     return None
 
 
@@ -223,6 +240,110 @@ def ab_metrics_summary():
         "visitors": get_visitor_stats(),
         "summary": get_ab_summary(),
     }
+
+
+@app.get("/install", response_class=HTMLResponse)
+def hub_install_portal(request: Request):
+    """Turnkey Local Home-Wi-Fi Hub Download & Setup Site (for Raspberry Pi deployment)."""
+    origin = PUBLIC_BASE_URL or str(request.base_url).rstrip("/")
+    return f"""<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AvianLens S3 — Home Hub Installer</title>
+<style>
+  body {{ font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:#F6F4EE; color:#16302B; margin:0; padding:20px; line-height:1.5; }}
+  .wrap {{ max-width:740px; margin:16px auto; }}
+  .hero {{ background:linear-gradient(135deg,#102A25,#1A433B); color:#F7F5F0; padding:26px; border-radius:18px; margin-bottom:18px; }}
+  .hero h1 {{ font-family:Georgia,serif; margin:0 0 6px; font-size:26px; }}
+  .card {{ background:#fff; border:1px solid #E4DFD3; border-radius:16px; padding:20px; margin-bottom:16px; box-shadow:0 6px 24px rgba(22,48,43,.06); }}
+  pre {{ background:#112320; color:#9BE3BE; padding:14px; border-radius:10px; overflow-x:auto; font-size:13px; }}
+  .btn {{ display:inline-block; background:#D14D2F; color:#fff; text-decoration:none; padding:10px 16px; border-radius:10px; font-weight:700; font-size:14px; border:0; cursor:pointer; }}
+  .btn-sub {{ background:#16302B; }}
+  ol {{ padding-left:20px; }} li {{ margin-bottom:8px; }}
+</style></head>
+<body><div class="wrap">
+  <div class="hero">
+    <h1>AvianLens S3 — Local Home Hub Installer</h1>
+    <p style="margin:0;color:#B8CEC8">Turn any Raspberry Pi (Zero 2 W / Pi 4 / Pi 5) into a 100% private backyard bird server at <b>http://avianlens.local:8000</b> with automatic nightly OTA firmware sync.</p>
+  </div>
+  <div class="card">
+    <h2 style="font-family:Georgia,serif;margin-top:0">1-Line Raspberry Pi Installation</h2>
+    <p>Flash <b>Raspberry Pi OS Lite (64-bit)</b> with your home Wi-Fi configured in Raspberry Pi Imager, SSH into the Pi, and paste:</p>
+    <pre id="cmd">curl -fsSL {origin}/install.sh | sudo bash</pre>
+    <button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('cmd').textContent);this.textContent='Copied!'">Copy Install Command</button>
+    <a class="btn btn-sub" href="/install.sh" download="install_local_hub.sh">Download install.sh</a>
+  </div>
+  <div class="card">
+    <h2 style="font-family:Georgia,serif;margin-top:0">3-Step New-House Deployment Checklist</h2>
+    <ol>
+      <li><b>Join Main 2.4 GHz Wi-Fi:</b> Put both the Raspberry Pi and ESP32-S3 feeder on the home's main 2.4 GHz Wi-Fi (avoid client-isolated Guest Wi-Fi).</li>
+      <li><b>Open Local Dashboard:</b> On any phone or laptop on that Wi-Fi, visit <code>http://avianlens.local:8000</code> — you'll automatically see that house's private bird sightings.</li>
+      <li><b>Pair the Feeder:</b> Hold the setup magnet on the feeder's rear door for 3 s, join <code>AvianLens-Setup-XXXX</code> (password <code>BIRD-2026</code>), and point the Backend URL to <code>http://avianlens.local:8000</code>.</li>
+    </ol>
+  </div>
+  <div class="card">
+    <h2 style="font-family:Georgia,serif;margin-top:0">Automatic Remote Firmware Updates (Fleet OTA)</h2>
+    <p>Every night at 3:15 AM, your local Raspberry Pi checks GitHub Releases over outbound HTTPS, verifies the firmware <b>SHA-256</b> hash, and caches it locally. On the feeder's next heartbeat (only when battery ≥ 3.80 V!), it flashes the inactive OTA slot with automatic hardware rollback protection.</p>
+    <a class="btn btn-sub" href="/">← Back to Live Bird Sanctuary App</a>
+  </div>
+</div></body></html>"""
+
+
+@app.get("/install.sh", response_class=PlainTextResponse)
+def serve_install_script():
+    script_path = Path(__file__).resolve().parents[2] / "scripts" / "install_local_hub.sh"
+    if script_path.exists():
+        return PlainTextResponse(script_path.read_text(encoding="utf-8"))
+    # Fallback redirect to GitHub raw main if running inside backend-only Docker context
+    return PlainTextResponse(
+        "#!/usr/bin/env bash\nset -euo pipefail\ncurl -fsSL https://raw.githubusercontent.com/speedmonster45/birdhouse/main/scripts/install_local_hub.sh | sudo bash\n"
+    )
+
+
+@app.post("/api/v1/admin/sync-ota")
+async def sync_ota_from_github(x_api_key: str = Header(default="")):
+    """Outbound HTTPS check against GitHub Releases to download & SHA-256 verify latest ESP32 OTA .bin."""
+    import hashlib
+
+    _check_api_key(x_api_key)
+    repo = os.getenv("GITHUB_REPO", "speedmonster45/birdhouse")
+    api_url = f"https://api.github.com/repos/{repo}/releases/latest"
+
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+        r = await client.get(api_url, headers={"Accept": "application/vnd.github+json"})
+        if r.status_code == 404:
+            return {"status": "no_releases_yet", "repo": repo}
+        if r.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"GitHub API HTTP {r.status_code}")
+        rel = r.json()
+        assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+        if "manifest.json" not in assets:
+            return {"status": "ignored_no_manifest", "tag": rel.get("tag_name")}
+
+        m_resp = await client.get(assets["manifest.json"])
+        manifest = m_resp.json()
+        downloaded = []
+        for v_key, v_info in manifest.get("variants", {}).items():
+            fname = v_info["filename"]
+            expected_sha = v_info["sha256"].lower()
+            if fname not in assets:
+                continue
+            dest = OTA_DIR / fname
+            if dest.exists() and hashlib.sha256(dest.read_bytes()).hexdigest().lower() == expected_sha:
+                continue
+            b_resp = await client.get(assets[fname])
+            actual_sha = hashlib.sha256(b_resp.content).hexdigest().lower()
+            if actual_sha != expected_sha:
+                raise HTTPException(status_code=502, detail=f"SHA-256 mismatch on {fname}!")
+            dest.write_bytes(b_resp.content)
+            downloaded.append(fname)
+
+        (OTA_DIR / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        return {
+            "status": "synced",
+            "version": manifest.get("version"),
+            "downloaded": downloaded,
+        }
 
 
 @app.get("/api/v1/ota/{filename}")
@@ -587,7 +708,7 @@ async def ingest_frame(
     country = dev_row["country_iso3"] if dev_row else os.getenv("REGION_COUNTRY", "USA")
     admin1 = dev_row["admin1_region"] if dev_row else os.getenv("REGION_ADMIN1", "NC")
     min_conf = float(dev_row["min_confidence"]) if (dev_row and dev_row["min_confidence"] is not None) else DEFAULT_MIN_CONFIDENCE
-    ota_url = _resolve_ota_url(x_fw_version, base_url)
+    ota_url = _resolve_ota_url(x_fw_version, base_url, x_battery_mv)
 
     cls_out = classifier.predict(img_bytes, img_path, thumb_path, country=country, admin1=admin1)
 
@@ -746,7 +867,7 @@ def feeder_heartbeat(
     return {
         "snapshot_requested": snap_req,
         "cooldown_sec": cooldown,
-        "ota_url": _resolve_ota_url(payload.fw_version, base_url),
+        "ota_url": _resolve_ota_url(payload.fw_version, base_url, payload.battery_mv),
     }
 
 

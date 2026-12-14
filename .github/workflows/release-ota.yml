@@ -1,0 +1,71 @@
+name: AvianLens S3 — Build & Publish Firmware OTA Release
+
+on:
+  push:
+    tags:
+      - "fw-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO CLI
+        run: pip install --no-cache-dir platformio
+
+      - name: Compile all ESP32-S3 firmware variants
+        working-directory: firmware
+        run: |
+          pio run -e seeed_xiao_esp32s3
+          pio run -e seeed_xiao_esp32s3_vl53l0x
+          pio run -e christmas_demo
+
+      - name: Package OTA binaries and SHA-256 manifest
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#fw-v}"
+          mkdir -p release_assets
+          cp firmware/.pio/build/seeed_xiao_esp32s3/firmware.bin "release_assets/avianlens-${VERSION}-vl53l1x.bin"
+          cp firmware/.pio/build/seeed_xiao_esp32s3_vl53l0x/firmware.bin "release_assets/avianlens-${VERSION}-vl53l0x.bin"
+          cp firmware/.pio/build/christmas_demo/firmware.bin "release_assets/avianlens-${VERSION}-xmas.bin"
+
+          SHA_L1X=$(sha256sum "release_assets/avianlens-${VERSION}-vl53l1x.bin" | awk '{print $1}')
+          SHA_L0X=$(sha256sum "release_assets/avianlens-${VERSION}-vl53l0x.bin" | awk '{print $1}')
+          SHA_XMAS=$(sha256sum "release_assets/avianlens-${VERSION}-xmas.bin" | awk '{print $1}')
+
+          cat > release_assets/manifest.json <<EOF
+          {
+            "version": "${VERSION}",
+            "tag": "${GITHUB_REF_NAME}",
+            "min_battery_mv": 3800,
+            "variants": {
+              "vl53l1x": {
+                "filename": "avianlens-${VERSION}-vl53l1x.bin",
+                "sha256": "${SHA_L1X}"
+              },
+              "vl53l0x": {
+                "filename": "avianlens-${VERSION}-vl53l0x.bin",
+                "sha256": "${SHA_L0X}"
+              },
+              "xmas": {
+                "filename": "avianlens-${VERSION}-xmas.bin",
+                "sha256": "${SHA_XMAS}"
+              }
+            }
+          }
+          EOF
+          cat release_assets/manifest.json
+
+      - name: Publish GitHub Release with OTA artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release_assets/*
+          generate_release_notes: true
