@@ -20,13 +20,13 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <button class="btn btn-primary" onclick="triggerUsbSnap()" aria-label="Capture live photo over USB-C">
+        <button id="btn-usb-snap" class="btn btn-primary" onclick="triggerUsbSnap()" data-tooltip="Pull a live 1024×768 photo straight from your ESP32-S3 camera over USB-C and classify it">
           📷 Snap USB Photo
         </button>
-        <button class="btn btn-ghost" id="theme-btn" onclick="toggleTheme()" aria-label="Toggle light or dark theme">
+        <button class="btn btn-ghost" id="theme-btn" onclick="toggleTheme()" data-tooltip="Switch between Day & Night theme (Auto follows sunset/sunrise)">
           🌙
         </button>
-        <button class="btn btn-ghost" onclick="refreshAll()" aria-label="Refresh feed">
+        <button class="btn btn-ghost" onclick="refreshAll()" data-tooltip="Refresh sightings, life list, and live feeder telemetry">
           ↻
         </button>
       </div>
@@ -34,14 +34,14 @@
   </header>
 
   <div id="demo-banner" class="demo-strip hidden" role="status">
-    <span>✨ <b>Guided Showcase Mode</b> — Displaying sample birds so you can preview every feature. Turns off automatically when you finish the tour, snap a real photo, or update settings.</span>
-    <button onclick="openTour(0)">Resume Tour</button>
-    <button onclick="disableShowcase('dismissed')">Clear Samples</button>
+    <span>✨ <b>Sample Showcase Active</b> — Preview birds stay visible until your first real photo is captured (or turned off in Settings).</span>
+    <button onclick="openTour(0)" data-tooltip="Walk through highlighted app features step-by-step">Start Guided Tour</button>
+    <button onclick="setShowcaseEnabled(false)" data-tooltip="Hide sample showcase birds now">Hide Samples</button>
   </div>
 
   <main class="container">
     <!-- Hero Bento Metrics -->
-    <section class="bento-stats" aria-label="Sanctuary summary metrics">
+    <section id="bento-stats" class="bento-stats" aria-label="Sanctuary summary metrics">
       <div class="stat-card">
         <div class="stat-label">Species Discovered</div>
         <div class="stat-value" id="stat-species">0</div>
@@ -69,7 +69,7 @@
 
     <!-- TAB 1: SIGHTINGS FEED -->
     <section id="tab-feed" aria-label="Bird sightings feed">
-      <div class="toolbar">
+      <div id="feed-toolbar" class="toolbar">
         <input id="search-input" class="search-input" type="search" placeholder="Search species or field notes..." oninput="renderAll()" aria-label="Search sightings">
         <div id="filter-pills" class="pill-row"></div>
       </div>
@@ -78,7 +78,7 @@
 
     <!-- TAB 2: LIFE LIST & TRACKERS -->
     <section id="tab-lifelist" class="hidden" aria-label="Species life list and trackers">
-      <div class="tracker-grid">
+      <div id="tracker-panel" class="tracker-grid">
         <div class="panel">
           <h2>Yard Milestone Tracker</h2>
           <p class="panel-sub" id="milestone-sub">Build your backyard ornithology list — only ≥ 85% verified matches count.</p>
@@ -114,19 +114,28 @@
           <p class="panel-sub">Live status from your XIAO ESP32-S3 Sense.</p>
           <div id="telemetry-rows"></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">
-            <button class="btn btn-primary" onclick="triggerUsbSnap()">📷 Snap Live USB Photo</button>
-            <button class="btn btn-subtle" onclick="queueRemoteSnap()">📡 Queue Wi-Fi Snapshot</button>
-            <a class="btn btn-subtle" href="/setup">⚙️ Wi-Fi / BLE Setup</a>
+            <button class="btn btn-primary" onclick="triggerUsbSnap()" data-tooltip="Capture a live frame from your USB-connected ESP32-S3 camera right now">📷 Snap Live USB Photo</button>
+            <button class="btn btn-subtle" onclick="queueRemoteSnap()" data-tooltip="Ask a wireless solar feeder to take a diagnostic photo on its next wake">📡 Queue Wi-Fi Snapshot</button>
+            <a class="btn btn-subtle" href="/setup" data-tooltip="Configure home 2.4 GHz Wi-Fi over USB-C or Bluetooth LE">⚙️ Wi-Fi / BLE Setup</a>
           </div>
         </div>
 
-        <div class="panel">
+        <div id="settings-panel" class="panel">
           <h2>AI Filter &amp; App Preferences</h2>
-          <p class="panel-sub">Changes save immediately and disable first-time demo mode.</p>
+          <p class="panel-sub">Tune your accuracy threshold, automatic night theme, and sample showcase.</p>
 
           <div class="form-group">
             <label for="set-min-conf">Minimum Bird Match Threshold: <strong id="conf-readout">85%</strong></label>
             <input id="set-min-conf" type="range" min="50" max="98" step="1" value="85" style="width:100%" oninput="document.getElementById('conf-readout').textContent=this.value+'%'">
+          </div>
+
+          <div class="form-group">
+            <label for="set-theme-mode">Appearance Schedule</label>
+            <select id="set-theme-mode" onchange="setThemeMode(this.value)" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--ink);font-size:14px">
+              <option value="auto">Auto — Night Mode 7 PM–7 AM (Time-Based)</option>
+              <option value="light">Always Day (Morning Meadow)</option>
+              <option value="dark">Always Night (Twilight Canopy)</option>
+            </select>
           </div>
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
@@ -145,17 +154,17 @@
             <input id="set-cooldown" type="number" value="30" min="10" max="600">
           </div>
 
-          <button class="btn btn-primary" style="width:100%;margin-bottom:16px" onclick="saveSettings()">Save AI &amp; Feeder Settings</button>
+          <button class="btn btn-primary" style="width:100%;margin-bottom:16px" onclick="saveSettings()" data-tooltip="Save minimum confidence threshold, geofence, and cooldown to backend">Save AI &amp; Feeder Settings</button>
 
           <div class="switch-row">
             <div>
-              <strong style="font-size:14px">Guided Tour &amp; Sample Birds</strong>
-              <div style="font-size:12px;color:var(--ink-soft)">Show sample showcase sightings &amp; walkthrough</div>
+              <strong style="font-size:14px">Sample Birds Showcase</strong>
+              <div style="font-size:12px;color:var(--ink-soft)">Auto-hides once a real photo is captured</div>
             </div>
-            <input id="toggle-showcase" type="checkbox" onchange="onToggleShowcase(this.checked)" style="width:20px;height:20px;cursor:pointer">
+            <input id="toggle-showcase" type="checkbox" onchange="setShowcaseEnabled(this.checked)" data-tooltip="Toggle sample preview birds on or off" style="width:20px;height:20px;cursor:pointer">
           </div>
 
-          <button class="btn btn-subtle" style="width:100%" onclick="replayTour()">✨ Replay Guided Tour (Great for Demos)</button>
+          <button class="btn btn-subtle" style="width:100%" onclick="replayTour()" data-tooltip="Replay the interactive spotlight walkthrough of each UI section">✨ Replay Spotlight Guided Tour</button>
         </div>
       </div>
     </section>
@@ -163,13 +172,13 @@
 
   <!-- Bottom Tab Navigation -->
   <nav class="bottom-nav" aria-label="Main navigation">
-    <button id="nav-feed" class="nav-tab active" onclick="showTab('feed')">
+    <button id="nav-feed" class="nav-tab active" onclick="showTab('feed')" data-tooltip="Browse verified bird photos, filter by species, and inspect AI confidence">
       <span class="nav-icon" aria-hidden="true">🏡</span><span>Feed</span>
     </button>
-    <button id="nav-lifelist" class="nav-tab" onclick="showTab('lifelist')">
+    <button id="nav-lifelist" class="nav-tab" onclick="showTab('lifelist')" data-tooltip="Track yard milestones, unlocked badges, and 24-hour peak visiting hours">
       <span class="nav-icon" aria-hidden="true">🏆</span><span>Life List</span>
     </button>
-    <button id="nav-settings" class="nav-tab" onclick="showTab('settings')">
+    <button id="nav-settings" class="nav-tab" onclick="showTab('settings')" data-tooltip="View battery/RSSI telemetry, tune the 85% filter, and adjust theme & tour">
       <span class="nav-icon" aria-hidden="true">🎛️</span><span>Feeder &amp; Settings</span>
     </button>
   </nav>
@@ -179,22 +188,24 @@
     <div class="modal-card" id="lightbox-content"></div>
   </div>
 
-  <!-- First-Time Interactive Guided Tour Modal -->
-  <div id="tour-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tour-title">
-    <div class="tour-card">
-      <span class="tour-step-pill" id="tour-pill">STEP 1 OF 5</span>
-      <h2 id="tour-title">Welcome to AvianLens S3</h2>
-      <p id="tour-body"></p>
-      <div class="tour-dots" id="tour-dots"></div>
-      <div class="tour-actions">
-        <button class="text-link" onclick="disableShowcase('skipped')">Skip Tour &amp; Clear Samples</button>
-        <div style="display:flex;gap:8px">
-          <button class="btn btn-subtle" id="tour-prev" onclick="stepTour(-1)">Back</button>
-          <button class="btn btn-primary" id="tour-next" onclick="stepTour(1)">Next →</button>
-        </div>
+  <!-- Non-Blurred Spotlight Highlight + Compact Guided Tour Popover -->
+  <div id="tour-spotlight" class="tour-spotlight hidden" aria-hidden="true"></div>
+  <div id="tour-popover" class="tour-popover hidden" role="dialog" aria-modal="false" aria-labelledby="tour-title">
+    <span class="tour-step-pill" id="tour-pill">STEP 1 OF 5</span>
+    <h3 id="tour-title">Welcome to AvianLens S3</h3>
+    <p id="tour-body"></p>
+    <div class="tour-dots" id="tour-dots"></div>
+    <div class="tour-actions">
+      <button class="text-link" onclick="closeTourOnly()" data-tooltip="Close the walkthrough while keeping sample birds until your first real capture">Close Tour</button>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-subtle" id="tour-prev" onclick="stepTour(-1)" style="padding:7px 11px">Back</button>
+        <button class="btn btn-primary" id="tour-next" onclick="stepTour(1)" style="padding:7px 12px">Next →</button>
       </div>
     </div>
   </div>
+
+  <!-- Global Accessible Hover Tooltip -->
+  <div id="ui-tooltip" class="ui-tooltip" role="tooltip"></div>
 
   <script src="/static/app.js"></script>
 </body>
