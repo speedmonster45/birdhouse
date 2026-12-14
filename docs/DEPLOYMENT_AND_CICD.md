@@ -49,7 +49,21 @@ Cloudflare immediately prints a public HTTPS URL like `https://silver-meadow-bir
 
 ---
 
-## 4. A/B Testing Workflow
+## 4. Option C: Local Home-Wi-Fi Household Hub (`http://avianlens.local:8000`)
+
+Give any friend or family member their own 100% private local bird database — whenever you join their Wi-Fi and open `http://avianlens.local:8000`, you automatically see **their** backyard birds:
+
+```bash
+# On a Raspberry Pi (Zero 2 W / Pi 4 / Pi 5) on that home's Wi-Fi:
+git clone https://github.com/speedmonster45/birdhouse.git ~/avianlens
+cd ~/avianlens && sudo ./scripts/install_local_hub.sh
+```
+
+This sets the local mDNS hostname to `avianlens.local`, installs the lightweight LiteRT backend (`~150 MB`), and enables an auto-starting `systemd` service on port `8000`.
+
+---
+
+## 5. A/B Testing Workflow
 - **Active Experiments** are configured in [`backend/app/experiments.py`](../backend/app/experiments.py):
   - `confidence_display`: Variant `A` (`94% match`) vs Variant `B` (`Verified High · 94%`)
   - `feed_layout`: Variant `A` (3-col editorial grid) vs Variant `B` (wide photo showcase)
