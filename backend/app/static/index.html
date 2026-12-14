@@ -34,6 +34,14 @@
     </div>
   </header>
 
+  <div id="dev-ab-bar" class="dev-ab-bar hidden" role="region" aria-label="Development A/B testing controls">
+    <span class="dev-badge">DEV / STAGING</span>
+    <span>Live A/B Switcher:</span>
+    <button id="ab-btn-conf" onclick="flipDevVariant('confidence_display')" data-tooltip="Toggle confidence badge between percentage pill (A) and trust tier (B)">Badge: A</button>
+    <button id="ab-btn-layout" onclick="flipDevVariant('feed_layout')" data-tooltip="Toggle feed between 3-col editorial grid (A) and wide showcase cards (B)">Layout: A</button>
+    <a href="/api/v1/experiments/summary" target="_blank" style="color:#C4B5FD;font-weight:700" data-tooltip="View live JSON A/B conversion event metrics">Metrics JSON →</a>
+  </div>
+
   <div id="demo-banner" class="demo-strip hidden" role="status">
     <span>✨ <b>Sample Showcase Active</b> — Preview birds stay visible until your first real photo is captured (or turned off in Settings).</span>
     <button onclick="openTour(0)" data-tooltip="Walk through highlighted app features step-by-step">Start Guided Tour</button>

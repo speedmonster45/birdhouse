@@ -1,0 +1,44 @@
+# Render.com Infrastructure-as-Code Blueprint
+# Push this repo to GitHub -> Render Dashboard -> New -> Blueprint -> Select repo
+# Creates TWO segregated public HTTPS sites (Prod on `main`, Dev/Staging on `dev`)!
+
+services:
+  - type: web
+    name: avianlens-prod
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    branch: main
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: prod
+      - key: DATA_DIR
+        value: /app/data/prod
+      - key: MIN_BIRD_CONFIDENCE
+        value: "0.85"
+      - key: AB_ENABLED
+        value: "true"
+      - key: FEEDER_API_KEY
+        generateValue: true
+
+  - type: web
+    name: avianlens-dev
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    branch: dev
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: dev
+      - key: DATA_DIR
+        value: /app/data/dev
+      - key: MIN_BIRD_CONFIDENCE
+        value: "0.85"
+      - key: AB_ENABLED
+        value: "true"
+      - key: FEEDER_API_KEY
+        value: dev-feeder-key

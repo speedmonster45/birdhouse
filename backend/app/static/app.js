@@ -114,8 +114,57 @@ let state = {
   tourStep: 0,
   tourOpen: false,
   showcaseActive: false,
-  lastRejected: null
+  lastRejected: null,
+  env: "prod",
+  isDev: false,
+  visitorId: "",
+  variants: { confidence_display: "A", feed_layout: "A", tour_cta: "A" }
 };
+
+async function initExperiments() {
+  try {
+    const data = await fetch("/api/v1/experiments").then((r) => r.json());
+    state.env = data.env || "prod";
+    state.isDev = Boolean(data.is_dev);
+    state.visitorId = data.visitor_id || "";
+    state.variants = { ...state.variants, ...(data.variants || {}) };
+
+    if (state.isDev) {
+      document.getElementById("dev-ab-bar").classList.remove("hidden");
+      syncDevAbButtons();
+    }
+    trackAbEvent("feed_layout", "page_view");
+    trackAbEvent("confidence_display", "page_view");
+  } catch {}
+}
+
+function syncDevAbButtons() {
+  const b1 = document.getElementById("ab-btn-conf");
+  const b2 = document.getElementById("ab-btn-layout");
+  if (b1) b1.textContent = `Badge: ${state.variants.confidence_display}`;
+  if (b2) b2.textContent = `Layout: ${state.variants.feed_layout}`;
+}
+
+function flipDevVariant(expKey) {
+  if (!state.isDev) return;
+  state.variants[expKey] = state.variants[expKey] === "A" ? "B" : "A";
+  syncDevAbButtons();
+  renderAll();
+}
+
+function trackAbEvent(experiment, eventName) {
+  if (!state.visitorId) return;
+  fetch("/api/v1/experiments/event", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      visitor_id: state.visitorId,
+      experiment,
+      variant: state.variants[experiment] || "A",
+      event_name: eventName
+    })
+  }).catch(() => {});
+}
 
 // ============================================================================
 // 1. TIME-DEPENDENT NIGHT MODE + MANUAL TOGGLE
@@ -486,6 +535,7 @@ function renderFeed(sightings) {
   });
 
   const grid = document.getElementById("feed-grid");
+  grid.classList.toggle("variant-b", state.variants.feed_layout === "B");
   if (!filtered.length) {
     grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">
       <h3 style="font-family:Georgia,serif;margin:0 0 8px">No verified bird sightings yet</h3>
@@ -505,11 +555,15 @@ function renderFeed(sightings) {
       const dt = new Date(s.timestamp * 1000).toLocaleString([], {
         month: "short", day: "numeric", hour: "numeric", minute: "2-digit"
       });
+      const confLabel =
+        state.variants.confidence_display === "B"
+          ? `${pct >= 92 ? "Verified High" : "Verified"} · ${pct}%`
+          : `${pct}% match`;
       return `<article class="bird-card">
         <div class="photo-wrap" onclick="openLightbox('${escapeJs(s.id)}')" data-tooltip="Open full-resolution photo, Top-3 AI scores, and edit tools">
           <img src="${s.image_path}" alt="${escapeHtml(name)}" loading="lazy">
           <div class="photo-badges">
-            <span class="conf-pill">${pct}% match</span>
+            <span class="conf-pill">${confLabel}</span>
             <div style="display:flex;gap:6px;align-items:center">
               ${s.is_sample ? `<span class="sample-tag">DEMO</span>` : ""}
               <button class="fav-btn ${s.favorite ? "is-fav" : ""}" data-tooltip="${s.favorite ? "Remove from Favorites" : "Save to Favorites"}" onclick="event.stopPropagation();toggleFavorite('${escapeJs(s.id)}', ${s.favorite ? "false" : "true"})" aria-label="Favorite sighting">
@@ -835,6 +889,6 @@ window.addEventListener("keydown", (e) => {
 
 applyTheme();
 initTooltips();
-refreshAll(true);
+initExperiments().then(() => refreshAll(true));
 setInterval(() => refreshAll(false), 6000);
 setInterval(applyTheme, 300000); // Re-evaluate time-based Auto Night Mode every 5 min
