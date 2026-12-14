@@ -612,37 +612,68 @@ void runHeartbeat(int vbatMv) {
 // ============================================================================
 #ifdef BENCH_CAM_ONLY
 WebServer benchServer(80);
+static bool autoMotionEnabled =
+#ifdef CHRISTMAS_AUTO_MOTION
+    true;
+#else
+    false;
+#endif
+static size_t prevJpegLen = 0;
+static unsigned long lastMotionCheckMs = 0;
+static unsigned long lastAutoUploadMs  = 0;
+static String lastUploadStatus = "Idle — ready for bird visit or manual snap";
+
+String postBufferToBackend(camera_fb_t* fb, const char* trigger) {
+    HTTPClient http;
+    http.begin(cfgApiUrl + "/api/v1/ingest");
+    http.setTimeout(15000);
+    http.addHeader("Content-Type", "image/jpeg");
+    http.addHeader("X-Device-Id", cfgDeviceId);
+    http.addHeader("X-Api-Key", cfgApiKey);
+    http.addHeader("X-Trigger", trigger);
+    http.addHeader("X-Distance-Mm", "220");
+    http.addHeader("X-Battery-Mv", "4100");
+    http.addHeader("X-Rssi", String(WiFi.RSSI()));
+    http.addHeader("X-Fw-Version", FW_VERSION "-xmas");
+    int code = http.POST(fb->buf, fb->len);
+    String resp = "HTTP " + String(code) + ": " + http.getString();
+    http.end();
+    lastUploadStatus = resp;
+    Serial.println("[DEMO UPLOAD] " + resp);
+    return resp;
+}
 
 void runBenchCamOnlyMode() {
-    Serial.println("[BENCH] Bare XIAO ESP32-S3 Sense + Camera Mode (No Deep Sleep)");
+    Serial.println("[DEMO] Bare XIAO ESP32-S3 Sense + Camera Mode (No External Sensors Required)");
     if (!loadConfig() || !connectWiFiFast()) {
-        Serial.println("[BENCH] Wi-Fi not configured yet -> starting Dual BLE + SoftAP setup...");
+        Serial.println("[DEMO] Wi-Fi not configured -> starting Dual BLE + SoftAP setup...");
         runBleProvisioningMode();
         return;
     }
 
     if (!initCamera()) {
-        Serial.println("[BENCH] ERROR: Camera init failed! Check Sense board B2B connector seating.");
+        Serial.println("[DEMO] ERROR: Camera init failed! Check Sense board B2B connector.");
         while (true) { delay(1000); }
     }
 
     Serial.println("============================================================");
-    Serial.println("[BENCH] READY! Open in browser: http://" + WiFi.localIP().toString() + "/");
-    Serial.println("[BENCH] Commands over Serial: 'u' = Upload frame to backend, 'r' = Wipe Wi-Fi");
+    Serial.println("[DEMO] READY! Open in browser: http://" + WiFi.localIP().toString() + "/");
+    Serial.println("[DEMO] Serial keys: 'u'=Upload, 'm'=Toggle Auto-Motion, 'r'=Wipe Wi-Fi");
     Serial.println("============================================================");
 
     benchServer.on("/", HTTP_GET, []() {
         String html =
             "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            "<title>AvianLens Bench Camera</title><style>body{font-family:-apple-system,sans-serif;max-width:680px;margin:16px auto;padding:12px;background:#F5F5F0}"
-            "img{width:100%;border-radius:10px;background:#111}button{padding:12px 16px;margin:8px 6px 8px 0;border:0;border-radius:8px;font-weight:700;cursor:pointer;color:#fff;background:#D95D39}"
-            ".sec{background:#2E3136}</style></head><body>"
-            "<h2>AvianLens S3 — Bench Camera & 220mm Focus Test</h2>"
+            "<title>AvianLens Christmas Demo</title><style>body{font-family:-apple-system,sans-serif;max-width:680px;margin:16px auto;padding:12px;background:#F5F5F0}"
+            "img{width:100%;border-radius:10px;background:#111}button{padding:11px 15px;margin:6px 6px 6px 0;border:0;border-radius:8px;font-weight:700;cursor:pointer;color:#fff;background:#D95D39}"
+            ".sec{background:#2E3136}pre{background:#fff;padding:10px;border-radius:8px;overflow:auto}</style></head><body>"
+            "<h2>AvianLens S3 — Christmas Demo (Camera-Only Mode)</h2>"
             "<img id='v' src='/snap'><br>"
             "<button onclick='document.getElementById(\"v\").src=\"/snap?t=\"+Date.now()'>Refresh Preview</button>"
-            "<button class='sec' onclick='fetch(\"/upload\",{method:\"POST\"}).then(r=>r.text()).then(t=>document.getElementById(\"out\").textContent=t)'>Upload to Backend & Classify</button>"
-            "<button class='sec' onclick='setInterval(()=>{document.getElementById(\"v\").src=\"/snap?t=\"+Date.now()},1200)'>Auto-Refresh (Focus Mode)</button>"
-            "<pre id='out'>IP: " + WiFi.localIP().toString() + " | RSSI: " + String(WiFi.RSSI()) + " dBm | Target API: " + cfgApiUrl + "</pre>"
+            "<button class='sec' onclick='fetch(\"/upload\",{method:\"POST\"}).then(r=>r.text()).then(t=>document.getElementById(\"out\").textContent=t)'>Snap & Classify Now</button>"
+            "<button class='sec' onclick='fetch(\"/toggle_motion\",{method:\"POST\"}).then(r=>r.text()).then(t=>document.getElementById(\"out\").textContent=t)'>Toggle Auto-Motion (" + String(autoMotionEnabled ? "ON" : "OFF") + ")</button>"
+            "<button class='sec' onclick='setInterval(()=>{document.getElementById(\"v\").src=\"/snap?t=\"+Date.now()},1200)'>Focus Mode (1.2s)</button>"
+            "<pre id='out'>IP: " + WiFi.localIP().toString() + " | RSSI: " + String(WiFi.RSSI()) + " dBm\nAuto-Motion: " + String(autoMotionEnabled ? "ON" : "OFF") + "\nLast Result: " + lastUploadStatus + "</pre>"
             "</body></html>";
         benchServer.send(200, "text/html", html);
     });
@@ -657,48 +688,54 @@ void runBenchCamOnlyMode() {
     benchServer.on("/upload", HTTP_POST, []() {
         camera_fb_t* fb = esp_camera_fb_get();
         if (!fb) { benchServer.send(500, "text/plain", "Camera capture failed"); return; }
-        HTTPClient http;
-        http.begin(cfgApiUrl + "/api/v1/ingest");
-        http.setTimeout(15000);
-        http.addHeader("Content-Type", "image/jpeg");
-        http.addHeader("X-Device-Id", cfgDeviceId);
-        http.addHeader("X-Api-Key", cfgApiKey);
-        http.addHeader("X-Trigger", "manual_check");
-        http.addHeader("X-Distance-Mm", "220");
-        http.addHeader("X-Battery-Mv", "4100");
-        http.addHeader("X-Rssi", String(WiFi.RSSI()));
-        http.addHeader("X-Fw-Version", FW_VERSION);
-        int code = http.POST(fb->buf, fb->len);
-        String resp = http.getString();
-        http.end();
+        String resp = postBufferToBackend(fb, "manual_check");
         esp_camera_fb_return(fb);
-        benchServer.send(200, "text/plain", "HTTP " + String(code) + ": " + resp);
+        benchServer.send(200, "text/plain", resp);
+    });
+
+    benchServer.on("/toggle_motion", HTTP_POST, []() {
+        autoMotionEnabled = !autoMotionEnabled;
+        prevJpegLen = 0;
+        benchServer.send(200, "text/plain", String("Auto-Motion is now: ") + (autoMotionEnabled ? "ON" : "OFF"));
     });
 
     benchServer.begin();
     while (true) {
         benchServer.handleClient();
+
+        // Lightweight Camera-Only Software Motion Trigger (checks JPEG complexity shift every 900ms)
+        if (autoMotionEnabled && millis() - lastMotionCheckMs > 900UL) {
+            lastMotionCheckMs = millis();
+            camera_fb_t* fb = esp_camera_fb_get();
+            if (fb) {
+                size_t curLen = fb->len;
+                if (prevJpegLen > 0 && curLen > MIN_DAYLIGHT_JPEG_LEN) {
+                    long diff = labs((long)curLen - (long)prevJpegLen);
+                    float pct = (float)diff / (float)prevJpegLen;
+                    if (pct >= 0.14f && (millis() - lastAutoUploadMs > 15000UL)) {
+                        Serial.printf("[MOTION] Scene change %.1f%% (%u -> %u bytes) -> Uploading!\n",
+                                      pct * 100.0f, (unsigned)prevJpegLen, (unsigned)curLen);
+                        lastAutoUploadMs = millis();
+                        postBufferToBackend(fb, "bird_perch");
+                    }
+                }
+                prevJpegLen = curLen;
+                esp_camera_fb_return(fb);
+            }
+        }
+
         if (Serial.available()) {
             char c = Serial.read();
             if (c == 'r' || c == 'R') {
                 factoryResetNvs();
                 ESP.restart();
+            } else if (c == 'm' || c == 'M') {
+                autoMotionEnabled = !autoMotionEnabled;
+                Serial.printf("[DEMO] Auto-Motion: %s\n", autoMotionEnabled ? "ON" : "OFF");
             } else if (c == 'u' || c == 'U') {
                 camera_fb_t* fb = esp_camera_fb_get();
                 if (fb) {
-                    HTTPClient http;
-                    http.begin(cfgApiUrl + "/api/v1/ingest");
-                    http.setTimeout(15000);
-                    http.addHeader("Content-Type", "image/jpeg");
-                    http.addHeader("X-Device-Id", cfgDeviceId);
-                    http.addHeader("X-Api-Key", cfgApiKey);
-                    http.addHeader("X-Trigger", "manual_check");
-                    http.addHeader("X-Battery-Mv", "4100");
-                    http.addHeader("X-Rssi", String(WiFi.RSSI()));
-                    http.addHeader("X-Fw-Version", FW_VERSION);
-                    int code = http.POST(fb->buf, fb->len);
-                    Serial.printf("[BENCH UPLOAD] HTTP %d: %s\n", code, http.getString().c_str());
-                    http.end();
+                    postBufferToBackend(fb, "manual_check");
                     esp_camera_fb_return(fb);
                 }
             }
