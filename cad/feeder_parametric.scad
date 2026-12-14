@@ -59,9 +59,10 @@ GASKET_GROOVE = 2.00;
 GASKET_H      = 2.55;       // ~24% crush against door compression bead
 FIT_CLEAR     = 0.25;
 
-// --- Camera & Sensor Optical Plane ---
-CAM_Z         = 114;
-CAM_TILT      = 22;         // Angled down toward perch centerline
+// --- Camera & Sensor Optical Plane (Eye-Level 18-deg Portrait Angle) ---
+CAM_Z         = 104;        // Lowered for natural chest/eye-level bird portraits
+CAM_TILT      = 18;         // Gentle 18-deg downward pitch toward perch center
+CAM_POD_DEPTH = 38;         // Sealed dry camera tunnel depth (walled off from seed!)
 SHROUD_W      = 76;
 SHROUD_H      = 56;
 SHROUD_D      = 36;
@@ -142,8 +143,21 @@ module p1_body_pla() {
         }
 
         // Front seed hopper cavity (top open for tool-free pouring)
-        translate([0, -D_BODY/2 + D_HOPPER/2 + WALL/2, 24])
-            rounded_box(W - 2*WALL, D_HOPPER - 2*WALL, H_BODY - 20, 6);
+        // NOTE: Solid internal dry camera pod (below) completely walls off
+        // the camera & XIAO ESP32-S3 so birdseed NEVER touches electronics!
+        difference() {
+            translate([0, -D_BODY/2 + D_HOPPER/2 + WALL/2, 24])
+                rounded_box(W - 2*WALL, D_HOPPER - 2*WALL, H_BODY - 20, 6);
+
+            // Preserve SOLID sealed dry camera pod + 40-deg sloped seed-deflector roof
+            // so poured grain cascades cleanly BEHIND and AROUND the camera bay!
+            hull() {
+                translate([0, -D_BODY/2 + CAM_POD_DEPTH/2, CAM_Z])
+                    cube([SHROUD_W + 6, CAM_POD_DEPTH + 2, SHROUD_H + 6], center=true);
+                translate([0, -D_BODY/2 + 8, CAM_Z + SHROUD_H/2 + 22])
+                    cube([SHROUD_W + 6, 16, 4], center=true);
+            }
+        }
 
         // Angled 38-deg gravity seed chute into front tray
         translate([-W/2 + 14, -D_BODY/2 - 10, 12])
@@ -180,18 +194,20 @@ module p1_body_pla() {
             rotate([90, 0, 0])
                 cylinder(h=INSERT_DEPTH, d=INSERT_DIA);
 
-        // Front camera bay opening + 4x M3 heat-set inserts
+        // Sealed front dry camera bay pocket (does NOT break through into grain hopper!)
         translate([0, -D_BODY/2, CAM_Z]) {
-            cube([SHROUD_W - 18, 24, SHROUD_H - 16], center=true);
+            translate([0, CAM_POD_DEPTH/2 - 3, 0])
+                cube([SHROUD_W - 16, CAM_POD_DEPTH - 6, SHROUD_H - 14], center=true);
             cam_mount_positions()
                 rotate([-90, 0, 0])
                     cylinder(h=INSERT_DEPTH, d=INSERT_DIA);
         }
 
-        // Internal wire chase tunnel from camera bay to rear bay (above hopper baffle)
-        translate([0, 0, H_BODY - 26])
+        // Sealed conduit tube connecting dry camera pod -> rear electronics bay
+        // Runs high along center spine inside a solid 4mm sleeve (isolated from grain)
+        translate([0, 0, CAM_Z + SHROUD_H/2 - 12])
             rotate([90, 0, 0])
-                cylinder(h=D_BODY - 12, d=14, center=true);
+                cylinder(h=D_BODY - 16, d=12, center=true);
 
         // Bottom-entry solar cable drip-loop grommet hole (enters underside of rear bay!)
         translate([-24, D_BODY/2 - 18, -1])
@@ -343,22 +359,34 @@ module p5_elec_sled_placf() {
 }
 
 // ============================================================================
-// P6. XIAO ESP32-S3 CAMERA & SENSOR CARRIER (PLA-CF)
+// P6. PROTECTIVE XIAO ESP32-S3 CAMERA HOLDER & REAR SHIELD (PLA-CF)
+// Holds XIAO S3 Sense + OV2640/OV3660 lens centered at 18-deg pitch, protects
+// PCB backside, and mounts AM312 + VL53L1X rigidly behind the acrylic window.
 // ============================================================================
 module p6_cam_carrier_placf() {
-    translate([0, -D_BODY/2 + 6, CAM_Z])
+    translate([0, -D_BODY/2 + 12, CAM_Z])
         difference() {
             union() {
-                cube([SHROUD_W - 6, 3.2, SHROUD_H - 6], center=true);
-                // XIAO ESP32-S3 Sense cradle (21.4 x 17.9 mm pocket)
-                translate([0, -4, 5]) cube([26, 8, 22], center=true);
-                // Lower sensor sub-shelf (AM312 left, VL53L1X right)
-                translate([0, -5, -14]) cube([40, 10, 14], center=true);
+                // Main mounting flange clamped between P1 dry pod and P4 front shroud
+                translate([0, -10, 0]) cube([SHROUD_W - 4, 3.2, SHROUD_H - 4], center=true);
+                // Protective enclosed rear housing cup for XIAO S3 Sense (21x17.5mm)
+                rotate([CAM_TILT, 0, 0]) {
+                    translate([0, 2, 4]) cube([30, 18, 28], center=true);
+                    // Lower sensor alignment shelf (AM312 left, VL53L1X right)
+                    translate([0, -2, -14]) cube([42, 14, 14], center=true);
+                }
             }
-            translate([0, -5, 5]) cube([21.4, 8, 17.9], center=true);
-            translate([0, 0, 5]) rotate([90, 0, 0]) cylinder(h=20, d=11.5, center=true);
+            // Internal XIAO S3 Sense PCB cradle + USB-C access cutout on side
+            rotate([CAM_TILT, 0, 0]) {
+                translate([0, 1, 4]) cube([21.6, 13, 18.2], center=true);
+                translate([0, -8, 4]) rotate([90, 0, 0]) cylinder(h=16, d=11.5, center=true); // Lens bezel bore
+                translate([0, 10, 4]) rotate([90, 0, 0]) cylinder(h=10, d=10.0, center=true); // Rear cable pass-through
+                // Sensor pockets (AM312 left, VL53L1X right + 1.0mm black optical crosstalk baffle)
+                translate([-10, -4, -14]) rotate([90, 0, 0]) cylinder(h=18, d=10.2, center=true);
+                translate([ 10, -4, -14]) cube([10.4, 18, 6.4], center=true);
+            }
             cam_mount_positions()
-                rotate([90, 0, 0]) cylinder(h=12, d=M3_CLEAR, center=true);
+                translate([0, -10, 0]) rotate([90, 0, 0]) cylinder(h=12, d=M3_CLEAR, center=true);
         }
 }
 

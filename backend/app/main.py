@@ -113,6 +113,154 @@ async def send_bird_push(
 
 
 # ============================================================================
+# LIVE MOBILE/DESKTOP WEB APP DASHBOARD (GET /)
+# Zero-install app view: Sighting Feed, Life List, Telemetry, Manual ID Edit
+# ============================================================================
+@app.get("/", response_class=HTMLResponse)
+def web_app_dashboard():
+    return """<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AvianLens S3 — Backyard Bird Feeder</title>
+<style>
+  :root { --bg:#F5F5F0; --dark:#1D1F22; --accent:#D95D39; --card:#FFFFFF; --muted:#666; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--dark); padding-bottom:74px; }
+  header { background:var(--dark); color:#fff; padding:16px 18px; position:sticky; top:0; z-index:10; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { margin:0; font-size:19px; }
+  header .sub { font-size:12px; color:#A9B0B8; margin-top:2px; }
+  main { max-width:640px; margin:0 auto; padding:14px; }
+  .card { background:var(--card); border-radius:14px; overflow:hidden; margin-bottom:14px; box-shadow:0 2px 10px rgba(0,0,0,.05); }
+  .card img { width:100%; max-height:360px; object-fit:cover; display:block; background:#181818; }
+  .pad { padding:14px; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .species { font-size:18px; font-weight:700; }
+  .badge { background:#E8F5E9; color:#2E7D32; padding:3px 9px; border-radius:999px; font-size:12px; font-weight:700; }
+  .meta { font-size:12px; color:var(--muted); margin:4px 0 8px; }
+  .note { font-size:14px; line-height:1.4; margin:4px 0; }
+  .btn { background:var(--accent); color:#fff; border:0; border-radius:9px; padding:11px 16px; font-weight:700; font-size:14px; cursor:pointer; width:100%; margin-top:10px; }
+  .btn-sm { background:transparent; color:var(--accent); border:0; padding:6px 0; font-weight:700; font-size:12px; cursor:pointer; }
+  .btn-dark { background:#2E3136; }
+  .empty { text-align:center; padding:40px 18px; color:var(--muted); }
+  nav { position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid #E2E2DC; display:flex; }
+  nav button { flex:1; border:0; background:none; padding:14px 6px; font-size:12px; font-weight:700; color:#888; cursor:pointer; }
+  nav button.active { color:var(--accent); }
+  .stat { font-size:15px; padding:6px 0; border-bottom:1px solid #F0F0EC; display:flex; justify-content:space-between; }
+  .hidden { display:none; }
+  a.btn-link { display:block; text-align:center; text-decoration:none; }
+</style></head>
+<body>
+<header>
+  <div>
+    <h1>AvianLens S3</h1>
+    <div class="sub" id="hdr-status">Loading feeder status...</div>
+  </div>
+  <button onclick="refreshAll()" style="background:#2E3136;color:#fff;border:0;padding:8px 12px;border-radius:8px;font-weight:700;cursor:pointer;">Refresh</button>
+</header>
+
+<main>
+  <section id="tab-feed"></section>
+  <section id="tab-lifelist" class="hidden"></section>
+  <section id="tab-health" class="hidden"></section>
+</main>
+
+<nav>
+  <button id="nav-feed" class="active" onclick="showTab('feed')">FEED</button>
+  <button id="nav-lifelist" onclick="showTab('lifelist')">LIFE LIST</button>
+  <button id="nav-health" onclick="showTab('health')">FEEDER &amp; SETUP</button>
+</nav>
+
+<script>
+const DEVICE_ID = "feeder-01";
+let currentTab = "feed";
+
+function showTab(t) {
+  currentTab = t;
+  for (const name of ["feed", "lifelist", "health"]) {
+    document.getElementById("tab-" + name).classList.toggle("hidden", name !== t);
+    document.getElementById("nav-" + name).classList.toggle("active", name === t);
+  }
+}
+
+async function editSpecies(id, current) {
+  const next = prompt("Enter corrected bird species name:", current);
+  if (!next || !next.trim()) return;
+  await fetch("/api/v1/sightings/" + id, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ species: next.trim() })
+  });
+  refreshAll();
+}
+
+async function requestSnap() {
+  await fetch("/api/v1/feeder/check/" + DEVICE_ID, { method: "POST" });
+  alert("Snapshot queued for feeder's next wake (or click 'Snap & Classify Now' on the ESP32 bench page!).");
+  refreshAll();
+}
+
+async function refreshAll() {
+  try {
+    const [sightings, lifelist, st] = await Promise.all([
+      fetch("/api/v1/sightings").then(r => r.json()),
+      fetch("/api/v1/lifelist").then(r => r.json()),
+      fetch("/api/v1/feeder/status/" + DEVICE_ID).then(r => r.json())
+    ]);
+
+    document.getElementById("hdr-status").textContent = st.last_seen
+      ? `${st.online ? "Online" : "Idle"} • Bat ${st.battery_pct}% • ${st.rssi} dBm • v${st.fw_version}`
+      : "Waiting for first upload from ESP32-S3...";
+
+    const feedEl = document.getElementById("tab-feed");
+    if (!sightings.length) {
+      feedEl.innerHTML = `<div class="card empty">
+        <h3>No photos captured yet</h3>
+        <p>Join <b>AvianLens-Setup-*</b> Wi-Fi on your phone (password <code>BIRD-2026</code>), open <code>http://192.168.4.1</code>, and point the feeder at this server URL: <code>${location.origin}</code>.</p>
+        <a class="btn btn-link" href="/setup">Open BLE Wi-Fi Setup Page</a>
+      </div>`;
+    } else {
+      feedEl.innerHTML = sightings.map(s => {
+        const name = s.user_corrected_species || s.verified_species || "Unknown";
+        const pct = Math.round((s.classifier_confidence || 0) * 100);
+        const dt = new Date(s.timestamp * 1000).toLocaleString();
+        return `<div class="card">
+          <a href="${s.image_path}" target="_blank"><img src="${s.image_path}" alt="${name}"></a>
+          <div class="pad">
+            <div class="row"><span class="species">${name}</span><span class="badge">${pct}%</span></div>
+            <div class="meta">${dt} • ${s.trigger_reason} ${s.distance_mm ? "• " + s.distance_mm + " mm" : ""}</div>
+            <div class="note">${s.field_note || ""}</div>
+            <button class="btn-sm" onclick="editSpecies('${s.id}', '${name.replace(/'/g, "")}')">Wrong species? Edit ID</button>
+          </div>
+        </div>`;
+      }).join("");
+    }
+
+    const llEl = document.getElementById("tab-lifelist");
+    llEl.innerHTML = lifelist.length
+      ? lifelist.map(x => `<div class="card pad row"><span class="species">${x.species}</span><span class="meta">${x.visits} visits</span></div>`).join("")
+      : `<div class="card empty">Your yard species Life List will populate automatically as birds visit.</div>`;
+
+    document.getElementById("tab-health").innerHTML = `<div class="card pad">
+      <h3 style="margin-top:0">Feeder Health &amp; Onboarding</h3>
+      <div class="stat"><span>Status</span><b>${st.online ? "Online" : "Waiting / Sleeping"}</b></div>
+      <div class="stat"><span>Battery</span><b>${st.battery_pct}% (${st.battery_mv || 0} mV)</b></div>
+      <div class="stat"><span>Wi-Fi RSSI</span><b>${st.rssi || "--"} dBm</b></div>
+      <div class="stat"><span>Firmware</span><b>v${st.fw_version || "unknown"}</b></div>
+      <div class="stat"><span>Last Seen</span><b>${st.last_seen ? new Date(st.last_seen * 1000).toLocaleString() : "Never"}</b></div>
+      <button class="btn" onclick="requestSnap()">Queue Remote Snapshot</button>
+      <a class="btn btn-dark btn-link" href="/setup">Open BLE Wi-Fi Provisioning (/setup)</a>
+    </div>`;
+  } catch (e) {
+    document.getElementById("hdr-status").textContent = "Server error: " + e;
+  }
+}
+
+refreshAll();
+setInterval(refreshAll, 5000);
+</script></body></html>"""
+
+
+# ============================================================================
 # HEALTH, ZERO-XCODE WEB BLUETOOTH SETUP & OTA ENDPOINTS
 # ============================================================================
 @app.get("/health")
