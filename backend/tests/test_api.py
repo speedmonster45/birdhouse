@@ -24,6 +24,23 @@ def test_ingest_auth_rejected():
     assert r.status_code == 401
 
 
+def test_low_confidence_below_85_rejected():
+    headers = {
+        "X-Api-Key": API_KEY,
+        "X-Device-Id": "test-feeder-gate",
+        "X-Trigger": "bird_perch",
+        "X-Distance-Mm": "220",
+        "X-Battery-Mv": "4020",
+        "X-Rssi": "-62",
+        "X-Fw-Version": "1.0.0",
+    }
+    r = client.post("/api/v1/ingest", content=_make_dummy_jpeg(), headers=headers)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "rejected_low_confidence"
+    assert body["threshold"] >= 0.85
+
+
 def test_full_sighting_and_correction_flow():
     headers = {
         "X-Api-Key": API_KEY,

@@ -4,6 +4,7 @@ import json
 import os
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -26,15 +27,19 @@ load_dotenv()
 
 API_KEY = os.getenv("FEEDER_API_KEY", "dev-feeder-key")
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
-MIN_CONFIDENCE = float(os.getenv("MIN_BIRD_CONFIDENCE", "0.40"))
+DEFAULT_MIN_CONFIDENCE = float(os.getenv("MIN_BIRD_CONFIDENCE", "0.85"))
 COOLDOWN_SEC = int(os.getenv("NOTIFY_COOLDOWN_SEC", "180"))
 DHASH_MAX_HAMMING = int(os.getenv("DHASH_MAX_HAMMING", "8"))
 OTA_TARGET_VERSION = os.getenv("OTA_TARGET_VERSION", "").strip()
 
+STATIC_DIR = Path(__file__).parent / "static"
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+(STATIC_DIR / "samples").mkdir(parents=True, exist_ok=True)
+
 init_db()
 classifier = GoogleBirdClassifier()
 
-app = FastAPI(title="AvianLens S3 Smart Bird Feeder API", version="1.0.0")
+app = FastAPI(title="AvianLens S3 Smart Bird Feeder API", version="1.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -43,11 +48,34 @@ app.add_middleware(
 )
 app.mount("/images", StaticFiles(directory=str(IMG_DIR)), name="images")
 app.mount("/thumbs", StaticFiles(directory=str(THUMB_DIR)), name="thumbs")
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 def _check_api_key(x_api_key: str) -> None:
     if x_api_key != API_KEY:
         raise HTTPException(status_code=401, detail="Invalid API key")
+
+
+def _get_device_min_confidence(device_id: str) -> float:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT min_confidence FROM feeder_status WHERE device_id=?", (device_id,)
+        ).fetchone()
+    if row and row["min_confidence"] is not None:
+        return float(row["min_confidence"])
+    return DEFAULT_MIN_CONFIDENCE
+
+
+def _increment_rejected(device_id: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO feeder_status(device_id, rejected_count)
+            VALUES (?, 1)
+            ON CONFLICT(device_id) DO UPDATE SET rejected_count = COALESCE(rejected_count, 0) + 1
+            """,
+            (device_id,),
+        )
 
 
 def _resolve_ota_url(current_fw: str, base_url: str) -> Optional[str]:
@@ -113,190 +141,41 @@ async def send_bird_push(
 
 
 # ============================================================================
-# LIVE MOBILE/DESKTOP WEB APP DASHBOARD (GET /)
-# Zero-install app view: Sighting Feed, Life List, Telemetry, Manual ID Edit
+# WEB APP FRONTEND & HEALTH
 # ============================================================================
 @app.get("/", response_class=HTMLResponse)
 def web_app_dashboard():
-    return """<!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AvianLens S3 — Backyard Bird Feeder</title>
-<style>
-  :root { --bg:#F5F5F0; --dark:#1D1F22; --accent:#D95D39; --card:#FFFFFF; --muted:#666; }
-  * { box-sizing:border-box; }
-  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--dark); padding-bottom:74px; }
-  header { background:var(--dark); color:#fff; padding:16px 18px; position:sticky; top:0; z-index:10; display:flex; justify-content:space-between; align-items:center; }
-  header h1 { margin:0; font-size:19px; }
-  header .sub { font-size:12px; color:#A9B0B8; margin-top:2px; }
-  main { max-width:640px; margin:0 auto; padding:14px; }
-  .card { background:var(--card); border-radius:14px; overflow:hidden; margin-bottom:14px; box-shadow:0 2px 10px rgba(0,0,0,.05); }
-  .card img { width:100%; max-height:360px; object-fit:cover; display:block; background:#181818; }
-  .pad { padding:14px; }
-  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; }
-  .species { font-size:18px; font-weight:700; }
-  .badge { background:#E8F5E9; color:#2E7D32; padding:3px 9px; border-radius:999px; font-size:12px; font-weight:700; }
-  .meta { font-size:12px; color:var(--muted); margin:4px 0 8px; }
-  .note { font-size:14px; line-height:1.4; margin:4px 0; }
-  .btn { background:var(--accent); color:#fff; border:0; border-radius:9px; padding:11px 16px; font-weight:700; font-size:14px; cursor:pointer; width:100%; margin-top:10px; }
-  .btn-sm { background:transparent; color:var(--accent); border:0; padding:6px 0; font-weight:700; font-size:12px; cursor:pointer; }
-  .btn-dark { background:#2E3136; }
-  .empty { text-align:center; padding:40px 18px; color:var(--muted); }
-  nav { position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid #E2E2DC; display:flex; }
-  nav button { flex:1; border:0; background:none; padding:14px 6px; font-size:12px; font-weight:700; color:#888; cursor:pointer; }
-  nav button.active { color:var(--accent); }
-  .stat { font-size:15px; padding:6px 0; border-bottom:1px solid #F0F0EC; display:flex; justify-content:space-between; }
-  .hidden { display:none; }
-  a.btn-link { display:block; text-align:center; text-decoration:none; }
-</style></head>
-<body>
-<header>
-  <div>
-    <h1>AvianLens S3</h1>
-    <div class="sub" id="hdr-status">Loading feeder status...</div>
-  </div>
-  <button onclick="usbSnap()" style="background:#D95D39;color:#fff;border:0;padding:8px 12px;border-radius:8px;font-weight:700;cursor:pointer;margin-right:6px;">Snap USB Photo</button>
-  <button onclick="refreshAll()" style="background:#2E3136;color:#fff;border:0;padding:8px 12px;border-radius:8px;font-weight:700;cursor:pointer;">Refresh</button>
-</header>
-
-<main>
-  <section id="tab-feed"></section>
-  <section id="tab-lifelist" class="hidden"></section>
-  <section id="tab-health" class="hidden"></section>
-</main>
-
-<nav>
-  <button id="nav-feed" class="active" onclick="showTab('feed')">FEED</button>
-  <button id="nav-lifelist" onclick="showTab('lifelist')">LIFE LIST</button>
-  <button id="nav-health" onclick="showTab('health')">FEEDER &amp; SETUP</button>
-</nav>
-
-<script>
-const DEVICE_ID = "feeder-01";
-let currentTab = "feed";
-
-function showTab(t) {
-  currentTab = t;
-  for (const name of ["feed", "lifelist", "health"]) {
-    document.getElementById("tab-" + name).classList.toggle("hidden", name !== t);
-    document.getElementById("nav-" + name).classList.toggle("active", name === t);
-  }
-}
-
-async function editSpecies(id, current) {
-  const next = prompt("Enter corrected bird species name:", current);
-  if (!next || !next.trim()) return;
-  await fetch("/api/v1/sightings/" + id, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ species: next.trim() })
-  });
-  refreshAll();
-}
-
-async function usbSnap() {
-  document.getElementById("hdr-status").textContent = "Capturing live photo from ESP32-S3 camera over USB-C...";
-  try {
-    const res = await fetch("/api/v1/usb-snap", { method: "POST" });
-    const data = await res.json();
-    if (!res.ok) {
-      alert("USB Snap error: " + (data.detail || JSON.stringify(data)));
-    }
-  } catch (e) {
-    alert("USB Snap failed: " + e);
-  }
-  refreshAll();
-}
-
-async function requestSnap() {
-  await fetch("/api/v1/feeder/check/" + DEVICE_ID, { method: "POST" });
-  alert("Snapshot queued for feeder's next wake (or click 'Snap & Classify Now' on the ESP32 bench page!).");
-  refreshAll();
-}
-
-async function refreshAll() {
-  try {
-    const [sightings, lifelist, st] = await Promise.all([
-      fetch("/api/v1/sightings").then(r => r.json()),
-      fetch("/api/v1/lifelist").then(r => r.json()),
-      fetch("/api/v1/feeder/status/" + DEVICE_ID).then(r => r.json())
-    ]);
-
-    document.getElementById("hdr-status").textContent = st.last_seen
-      ? `${st.online ? "Online" : "Idle"} • Bat ${st.battery_pct}% • ${st.rssi} dBm • v${st.fw_version}`
-      : "Waiting for first upload from ESP32-S3...";
-
-    const feedEl = document.getElementById("tab-feed");
-    if (!sightings.length) {
-      feedEl.innerHTML = `<div class="card empty">
-        <h3>No photos captured yet</h3>
-        <p>Click <b>Snap USB Photo</b> below (or in the header) to pull a real live photo straight from your XIAO ESP32-S3 Sense camera over USB-C — works even without the Wi-Fi antenna!</p>
-        <button class="btn" onclick="usbSnap()">Capture First Live Photo Over USB-C</button>
-        <a class="btn btn-dark btn-link" href="/setup">Open Wi-Fi Setup Page</a>
-      </div>`;
-    } else {
-      feedEl.innerHTML = sightings.map(s => {
-        const name = s.user_corrected_species || s.verified_species || "Unknown";
-        const pct = Math.round((s.classifier_confidence || 0) * 100);
-        const dt = new Date(s.timestamp * 1000).toLocaleString();
-        return `<div class="card">
-          <a href="${s.image_path}" target="_blank"><img src="${s.image_path}" alt="${name}"></a>
-          <div class="pad">
-            <div class="row"><span class="species">${name}</span><span class="badge">${pct}%</span></div>
-            <div class="meta">${dt} • ${s.trigger_reason} ${s.distance_mm ? "• " + s.distance_mm + " mm" : ""}</div>
-            <div class="note">${s.field_note || ""}</div>
-            <button class="btn-sm" onclick="editSpecies('${s.id}', '${name.replace(/'/g, "")}')">Wrong species? Edit ID</button>
-          </div>
-        </div>`;
-      }).join("");
-    }
-
-    const llEl = document.getElementById("tab-lifelist");
-    llEl.innerHTML = lifelist.length
-      ? lifelist.map(x => `<div class="card pad row"><span class="species">${x.species}</span><span class="meta">${x.visits} visits</span></div>`).join("")
-      : `<div class="card empty">Your yard species Life List will populate automatically as birds visit.</div>`;
-
-    document.getElementById("tab-health").innerHTML = `<div class="card pad">
-      <h3 style="margin-top:0">Feeder Health &amp; Onboarding</h3>
-      <div class="stat"><span>Status</span><b>${st.online ? "Online" : "Waiting / Sleeping"}</b></div>
-      <div class="stat"><span>Battery</span><b>${st.battery_pct}% (${st.battery_mv || 0} mV)</b></div>
-      <div class="stat"><span>Wi-Fi RSSI</span><b>${st.rssi || "--"} dBm</b></div>
-      <div class="stat"><span>Firmware</span><b>v${st.fw_version || "unknown"}</b></div>
-      <div class="stat"><span>Last Seen</span><b>${st.last_seen ? new Date(st.last_seen * 1000).toLocaleString() : "Never"}</b></div>
-      <button class="btn" onclick="requestSnap()">Queue Remote Snapshot</button>
-      <a class="btn btn-dark btn-link" href="/setup">Open BLE Wi-Fi Provisioning (/setup)</a>
-    </div>`;
-  } catch (e) {
-    document.getElementById("hdr-status").textContent = "Server error: " + e;
-  }
-}
-
-refreshAll();
-setInterval(refreshAll, 5000);
-</script></body></html>"""
+    index_file = STATIC_DIR / "index.html"
+    if not index_file.exists():
+        return HTMLResponse("<h1>AvianLens S3 UI building...</h1>")
+    return HTMLResponse(index_file.read_text(encoding="utf-8"))
 
 
-# ============================================================================
-# HEALTH, ZERO-XCODE WEB BLUETOOTH SETUP & OTA ENDPOINTS
-# ============================================================================
 @app.get("/health")
 def health():
-    return {"status": "ok", "version": "1.0.0"}
+    return {"status": "ok", "version": "1.1.0", "min_confidence": DEFAULT_MIN_CONFIDENCE}
 
 
-class UsbProvisionPayload(BaseModel):
-    ssid: str
-    pass_: str = ""
-    api_url: str = "http://192.168.86.134:8000"
-    api_key: str = "dev-feeder-key"
-    pop: str = "BIRD-2026"
-    device_id: str = "feeder-01"
-    port: str = "/dev/cu.usbmodem1101"
+@app.get("/api/v1/ota/{filename}")
+def download_ota(filename: str, x_api_key: str = Header(default="")):
+    _check_api_key(x_api_key)
+    safe_name = Path(filename).name
+    target = OTA_DIR / safe_name
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="OTA firmware binary not found")
+    return FileResponse(str(target), media_type="application/octet-stream", filename=safe_name)
 
 
+# ============================================================================
+# USB-C DIRECT CAMERA CAPTURE & PROVISIONING (NO WI-FI ANTENNA NEEDED)
+# ============================================================================
 @app.post("/api/v1/usb-snap")
-async def usb_snap_from_esp32(request: Request, port: str = "/dev/cu.usbmodem1101"):
-    """Captures a live JPEG directly from the plugged-in XIAO ESP32-S3 Sense over USB-C and runs full ML classification."""
+async def usb_snap_from_esp32(
+    force: bool = False,
+    port: str = "/dev/cu.usbmodem1101",
+    device_id: str = "feeder-01",
+):
+    """Captures a live JPEG from XIAO ESP32-S3 Sense over USB-C and enforces the >= 85% match gate."""
     import glob
     import re
     import serial
@@ -304,7 +183,7 @@ async def usb_snap_from_esp32(request: Request, port: str = "/dev/cu.usbmodem110
     if not Path(port).exists():
         matches = sorted(glob.glob("/dev/cu.usbmodem*"))
         if not matches:
-            raise HTTPException(status_code=404, detail="ESP32-S3 USB port not found.")
+            raise HTTPException(status_code=404, detail="ESP32-S3 USB port not found. Plug in USB-C cable.")
         port = matches[0]
 
     raw = b""
@@ -330,7 +209,7 @@ async def usb_snap_from_esp32(request: Request, port: str = "/dev/cu.usbmodem110
     if not m:
         raise HTTPException(
             status_code=500,
-            detail=f"Did not receive JPEG header from ESP32 (got {len(raw)} bytes). Try tapping RESET on the board.",
+            detail=f"Did not receive JPEG header from ESP32 (got {len(raw)} bytes). Tap RESET on board and retry.",
         )
     expected_len = int(m.group(1))
     start_idx = m.end()
@@ -338,13 +217,13 @@ async def usb_snap_from_esp32(request: Request, port: str = "/dev/cu.usbmodem110
     if len(img_bytes) < 500:
         raise HTTPException(status_code=500, detail=f"Truncated JPEG ({len(img_bytes)}/{expected_len} bytes)")
 
-    # Feed directly into the exact same storage + Google AIY Birds V1 LiteRT pipeline
     now = int(time.time())
     sighting_id = uuid.uuid4().hex[:12]
     img_path = IMG_DIR / f"{sighting_id}.jpg"
     thumb_path = THUMB_DIR / f"{sighting_id}.jpg"
     img_path.write_bytes(img_bytes)
 
+    min_conf = _get_device_min_confidence(device_id)
     cls_out = classifier.predict(img_bytes, img_path, thumb_path)
     llm = analyze_with_llm(img_bytes, cls_out)
 
@@ -352,23 +231,42 @@ async def usb_snap_from_esp32(request: Request, port: str = "/dev/cu.usbmodem110
         conn.execute(
             """
             INSERT INTO feeder_status(device_id, last_seen, battery_mv, rssi, fw_version, snapshot_requested)
-            VALUES ('feeder-01', ?, 4150, 0, '1.0.0-usb', 0)
+            VALUES (?, ?, 4150, 0, '1.0.0-usb', 0)
             ON CONFLICT(device_id) DO UPDATE SET
                 last_seen=excluded.last_seen, battery_mv=4150, fw_version='1.0.0-usb', snapshot_requested=0
             """,
-            (now,),
+            (device_id, now),
         )
+
+    # Strict >= 85% confidence gate (rejects low-confidence / non-bird frames unless user clicks Save Anyway)
+    if not force and (not llm.is_bird or cls_out.confidence < min_conf):
+        _increment_rejected(device_id)
+        return {
+            "status": "rejected_low_confidence",
+            "accepted": False,
+            "sighting_id": sighting_id,
+            "threshold": min_conf,
+            "bytes": len(img_bytes),
+            "species": llm.verified_species,
+            "confidence": cls_out.confidence,
+            "top3": cls_out.top3,
+            "preview_url": f"/images/{sighting_id}.jpg",
+            "message": f"Rejected ({int(cls_out.confidence * 100)}% < {int(min_conf * 100)}% threshold).",
+        }
+
+    with get_conn() as conn:
         conn.execute(
             """
             INSERT INTO sightings (
                 id, device_id, timestamp, image_path, thumb_path, trigger_reason, distance_mm,
                 dhash_hex, taxon_class, classifier_species, classifier_confidence, top3_json,
                 verified_species, is_bird, plumage_notes, behavior, field_note, seed_low,
-                user_corrected_species, notified
-            ) VALUES (?, 'feeder-01', ?, ?, ?, 'usb_live_cam', 220, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)
+                user_corrected_species, notified, favorite, user_notes
+            ) VALUES (?, ?, ?, ?, ?, 'usb_live_cam', 220, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, '')
             """,
             (
                 sighting_id,
+                device_id,
                 now,
                 f"/images/{sighting_id}.jpg",
                 f"/thumbs/{sighting_id}.jpg",
@@ -388,6 +286,7 @@ async def usb_snap_from_esp32(request: Request, port: str = "/dev/cu.usbmodem110
 
     return {
         "status": "ok",
+        "accepted": True,
         "sighting_id": sighting_id,
         "bytes": len(img_bytes),
         "species": llm.verified_species,
@@ -397,9 +296,58 @@ async def usb_snap_from_esp32(request: Request, port: str = "/dev/cu.usbmodem110
     }
 
 
+class PromotePreviewPayload(BaseModel):
+    sighting_id: str
+    species: str
+    confidence: float = 0.0
+    device_id: str = "feeder-01"
+
+
+@app.post("/api/v1/sightings/promote")
+def promote_rejected_preview(body: PromotePreviewPayload):
+    """Lets user manually save a bench preview photo that fell below the 85% auto-accept gate."""
+    img_path = IMG_DIR / f"{Path(body.sighting_id).name}.jpg"
+    if not img_path.exists():
+        raise HTTPException(status_code=404, detail="Preview image not found")
+    now = int(time.time())
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO sightings (
+                id, device_id, timestamp, image_path, thumb_path, trigger_reason, distance_mm,
+                taxon_class, classifier_species, classifier_confidence, top3_json,
+                verified_species, is_bird, plumage_notes, behavior, field_note, seed_low,
+                user_corrected_species, notified, favorite, user_notes
+            ) VALUES (?, ?, ?, ?, ?, 'manual_override', 220, 'aves', ?, ?, '[]', ?, 1,
+                      'Manually saved from preview', 'Bench test', 'Saved manually by user.', 0, ?, 0, 0, '')
+            """,
+            (
+                body.sighting_id,
+                body.device_id,
+                now,
+                f"/images/{body.sighting_id}.jpg",
+                f"/thumbs/{body.sighting_id}.jpg",
+                body.species,
+                body.confidence,
+                body.species,
+                body.species,
+            ),
+        )
+    return {"status": "ok", "sighting_id": body.sighting_id}
+
+
+class UsbProvisionPayload(BaseModel):
+    ssid: str
+    pass_: str = ""
+    api_url: str = "http://192.168.86.134:8000"
+    api_key: str = "dev-feeder-key"
+    pop: str = "BIRD-2026"
+    device_id: str = "feeder-01"
+    port: str = "/dev/cu.usbmodem1101"
+
+
 @app.post("/api/v1/usb-provision")
 def usb_provision_esp32(body: UsbProvisionPayload):
-    """Sends Wi-Fi credentials straight over USB-C (/dev/cu.usbmodem1101) — works in any browser!"""
     import glob
     import serial
 
@@ -445,51 +393,47 @@ def usb_provision_esp32(body: UsbProvisionPayload):
 
 @app.get("/setup", response_class=HTMLResponse)
 def web_ble_setup_page(request: Request):
-    """Zero-Xcode Wi-Fi Provisioning page (Direct USB + Web Bluetooth + SoftAP)."""
     default_api = PUBLIC_BASE_URL or str(request.base_url).rstrip("/")
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AvianLens S3 — Wi-Fi Setup</title>
 <style>
-  body {{ font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:#F5F5F0; margin:0; padding:18px; color:#1D1F22; }}
-  .card {{ max-width:460px; margin:12px auto; background:#fff; padding:20px; border-radius:14px; box-shadow:0 2px 10px rgba(0,0,0,.06); }}
-  h2 {{ margin-top:0; }} input,button {{ width:100%; padding:12px; margin:8px 0; box-sizing:border-box; border-radius:9px; font-size:15px; }}
-  input {{ border:1px solid #d4d4ce; }} button {{ background:#D95D39; color:#fff; border:0; font-weight:700; cursor:pointer; }}
-  .btn-dark {{ background:#2E3136; }}
-  pre {{ background:#1D1F22; color:#8CE99A; padding:12px; border-radius:9px; font-size:12px; white-space:pre-wrap; max-height:220px; overflow:auto; }}
-  .hint {{ font-size:13px; color:#555; line-height:1.4; }}
+  body {{ font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:#F6F4EE; margin:0; padding:18px; color:#16302B; }}
+  .card {{ max-width:460px; margin:16px auto; background:#fff; padding:22px; border-radius:16px; border:1px solid #E5E1D8; box-shadow:0 6px 24px rgba(22,48,43,.07); }}
+  h2 {{ margin-top:0; }} input,button {{ width:100%; padding:12px; margin:8px 0; box-sizing:border-box; border-radius:10px; font-size:15px; }}
+  input {{ border:1px solid #d4d0c5; }} button {{ background:#D14D2F; color:#fff; border:0; font-weight:700; cursor:pointer; }}
+  .btn-dark {{ background:#16302B; }}
+  pre {{ background:#112320; color:#9BE3BE; padding:12px; border-radius:10px; font-size:12px; white-space:pre-wrap; max-height:220px; overflow:auto; }}
+  .hint {{ font-size:13px; color:#536661; line-height:1.45; }}
 </style></head>
 <body><div class="card">
-  <h2>AvianLens S3 — Wi-Fi Setup</h2>
-  <p class="hint">Enter your <b>2.4 GHz</b> home Wi-Fi below. Since your ESP32-S3 is plugged into your Mac via USB-C, click the orange <b>Send Over USB Cable</b> button for instant setup in any browser!</p>
-  <input id="ssid" placeholder="Home 2.4 GHz Wi-Fi SSID (case-sensitive!)" required>
+  <h2>AvianLens S3 — Wi-Fi Provisioning</h2>
+  <p class="hint">Make sure the 2.4 GHz u.FL antenna is snapped onto the XIAO ESP32-S3 before joining Wi-Fi. Enter your <b>2.4 GHz</b> SSID &amp; password below:</p>
+  <input id="ssid" placeholder="Home 2.4 GHz Wi-Fi SSID (case-sensitive)" required>
   <input id="pass" type="password" placeholder="Wi-Fi Password">
   <input id="api" value="{default_api}" placeholder="Backend URL">
   <input id="key" value="{API_KEY}" placeholder="API Key">
   <input id="pop" value="BIRD-2026" placeholder="Proof-of-Possession PIN">
   <input id="dev" value="feeder-01" placeholder="Device ID">
   <button onclick="sendOverUsb()">Send Wi-Fi Over USB Cable (Fastest)</button>
-  <button class="btn-dark" onclick="pairAndSend()">Or Connect Over Bluetooth LE (Chrome on localhost)</button>
-  <pre id="log">Ready. Fill in your 2.4 GHz SSID & password above...</pre>
-  <p class="hint"><a href="/">← Back to Live Bird Feed Dashboard</a></p>
+  <button class="btn-dark" onclick="pairAndSend()">Or Pair Over Bluetooth LE (Chrome localhost)</button>
+  <pre id="log">Ready.</pre>
+  <p class="hint"><a href="/">← Return to AvianLens Dashboard</a></p>
 </div>
 <script>
 const SVC  = "7a9c1000-4b2e-4f8a-9c31-1e2d3f4a5b60";
 const CFG  = "7a9c1001-4b2e-4f8a-9c31-1e2d3f4a5b60";
 const STAT = "7a9c1002-4b2e-4f8a-9c31-1e2d3f4a5b60";
 const log = (m) => {{ document.getElementById("log").textContent += "\\n" + m; }};
-
 async function sendOverUsb() {{
   const ssid = document.getElementById("ssid").value.trim();
   if (!ssid) {{ alert("Enter your 2.4 GHz Wi-Fi name first!"); return; }}
-  log("Sending Wi-Fi credentials to ESP32-S3 over USB cable (takes ~5-10s)...");
+  log("Sending Wi-Fi credentials over USB-C (~5-10s)...");
   try {{
     const res = await fetch("/api/v1/usb-provision", {{
-      method: "POST",
-      headers: {{ "Content-Type": "application/json" }},
+      method: "POST", headers: {{ "Content-Type": "application/json" }},
       body: JSON.stringify({{
-        ssid,
-        pass_: document.getElementById("pass").value,
+        ssid, pass_: document.getElementById("pass").value,
         api_url: document.getElementById("api").value.trim().replace(/\\/$/, ""),
         api_key: document.getElementById("key").value.trim(),
         pop: document.getElementById("pop").value.trim(),
@@ -498,51 +442,34 @@ async function sendOverUsb() {{
     }});
     const data = await res.json();
     if (!res.ok) {{ log("ERROR: " + (data.detail || JSON.stringify(data))); return; }}
-    log("ESP32 Response:\\n" + data.log);
+    log(data.log);
   }} catch (err) {{ log("ERROR: " + err); }}
 }}
-
 async function pairAndSend() {{
   try {{
-    if (!navigator.bluetooth) {{ log("NOTE: Chrome requires http://localhost:8000/setup (not LAN IP) for Web Bluetooth, OR use the orange USB button above!"); return; }}
-    log("Scanning for AvianLens-* ...");
+    if (!navigator.bluetooth) {{ log("Chrome requires http://localhost:8000/setup for Web Bluetooth, or use USB above."); return; }}
     const dev = await navigator.bluetooth.requestDevice({{ filters: [{{ namePrefix: "AvianLens-" }}], optionalServices: [SVC] }});
-    log("Connecting to " + dev.name + " ...");
     const srv = await dev.gatt.connect();
     const svc = await srv.getPrimaryService(SVC);
     const statChar = await svc.getCharacteristic(STAT);
     await statChar.startNotifications();
-    statChar.addEventListener("characteristicvaluechanged", (e) => {{
-      log("Feeder -> " + new TextDecoder().decode(e.target.value));
-    }});
+    statChar.addEventListener("characteristicvaluechanged", (e) => log("Feeder -> " + new TextDecoder().decode(e.target.value)));
     const cfgChar = await svc.getCharacteristic(CFG);
-    const payload = JSON.stringify({{
+    await cfgChar.writeValue(new TextEncoder().encode(JSON.stringify({{
       pop: document.getElementById("pop").value.trim(),
       ssid: document.getElementById("ssid").value.trim(),
       pass: document.getElementById("pass").value,
       api_url: document.getElementById("api").value.trim().replace(/\\/$/, ""),
       api_key: document.getElementById("key").value.trim(),
       device_id: document.getElementById("dev").value.trim(),
-    }});
-    log("Sending Wi-Fi credentials...");
-    await cfgChar.writeValue(new TextEncoder().encode(payload));
+    }})));
   }} catch (err) {{ log("ERROR: " + err); }}
 }}
 </script></body></html>"""
 
 
-@app.get("/api/v1/ota/{filename}")
-def download_ota(filename: str, x_api_key: str = Header(default="")):
-    _check_api_key(x_api_key)
-    safe_name = Path(filename).name
-    target = OTA_DIR / safe_name
-    if not target.exists():
-        raise HTTPException(status_code=404, detail="OTA firmware binary not found")
-    return FileResponse(str(target), media_type="application/octet-stream", filename=safe_name)
-
-
 # ============================================================================
-# ESP32-S3 INGEST & HEARTBEAT ENDPOINTS
+# ESP32-S3 INGEST & HEARTBEAT ENDPOINTS (STRICT >= 85% MATCH GATE)
 # ============================================================================
 @app.post("/api/v1/ingest")
 async def ingest_frame(
@@ -568,7 +495,6 @@ async def ingest_frame(
 
     base_url = PUBLIC_BASE_URL or str(request.base_url).rstrip("/")
 
-    # Update telemetry & read device geofence / settings
     with get_conn() as conn:
         conn.execute(
             """
@@ -584,34 +510,47 @@ async def ingest_frame(
             (x_device_id, now, x_battery_mv, x_rssi, x_fw_version),
         )
         dev_row = conn.execute(
-            "SELECT cooldown_sec, country_iso3, admin1_region FROM feeder_status WHERE device_id=?",
+            "SELECT cooldown_sec, country_iso3, admin1_region, min_confidence FROM feeder_status WHERE device_id=?",
             (x_device_id,),
         ).fetchone()
 
     cooldown_sec = dev_row["cooldown_sec"] if dev_row else 30
     country = dev_row["country_iso3"] if dev_row else os.getenv("REGION_COUNTRY", "USA")
     admin1 = dev_row["admin1_region"] if dev_row else os.getenv("REGION_ADMIN1", "NC")
+    min_conf = float(dev_row["min_confidence"]) if (dev_row and dev_row["min_confidence"] is not None) else DEFAULT_MIN_CONFIDENCE
     ota_url = _resolve_ota_url(x_fw_version, base_url)
 
-    # Tier 2A: Fast Google Vision Classifier (SpeciesNet or AIY LiteRT)
     cls_out = classifier.predict(img_bytes, img_path, thumb_path, country=country, admin1=admin1)
 
     if x_trigger != "manual_check" and (
-        cls_out.taxon_class == "empty" or cls_out.confidence < MIN_CONFIDENCE
+        cls_out.taxon_class == "empty" or cls_out.confidence < min_conf
     ):
+        _increment_rejected(x_device_id)
+        img_path.unlink(missing_ok=True)
+        thumb_path.unlink(missing_ok=True)
         return {
-            "status": "ignored_low_confidence",
+            "status": "rejected_low_confidence",
             "species": cls_out.top_species,
+            "confidence": cls_out.confidence,
+            "threshold": min_conf,
+            "cooldown_sec": cooldown_sec,
+            "ota_url": ota_url,
+        }
+
+    llm = analyze_with_llm(img_bytes, cls_out)
+
+    if x_trigger != "manual_check" and not llm.is_bird:
+        _increment_rejected(x_device_id)
+        img_path.unlink(missing_ok=True)
+        thumb_path.unlink(missing_ok=True)
+        return {
+            "status": "rejected_non_bird",
+            "species": llm.verified_species,
             "confidence": cls_out.confidence,
             "cooldown_sec": cooldown_sec,
             "ota_url": ota_url,
         }
 
-    # Tier 2B: Optional Gemini 2.5 Flash verification & field notes
-    llm = analyze_with_llm(img_bytes, cls_out)
-
-    # Deduplication check: per-species cooldown AND visual dHash similarity
-    should_notify = False
     with get_conn() as conn:
         last_same_species = (
             conn.execute(
@@ -632,6 +571,7 @@ async def ingest_frame(
 
         should_notify = (
             llm.is_bird
+            and cls_out.confidence >= min_conf
             and not is_visual_dup
             and (now - last_same_species) >= COOLDOWN_SEC
         )
@@ -648,8 +588,8 @@ async def ingest_frame(
                 id, device_id, timestamp, image_path, thumb_path, trigger_reason, distance_mm,
                 dhash_hex, taxon_class, classifier_species, classifier_confidence, top3_json,
                 verified_species, is_bird, plumage_notes, behavior, field_note, seed_low,
-                user_corrected_species, notified
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+                user_corrected_species, notified, favorite, user_notes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, '')
             """,
             (
                 sighting_id,
@@ -742,10 +682,10 @@ def feeder_heartbeat(
 
 
 # ============================================================================
-# MOBILE APP ENDPOINTS (FEED, LIFELIST, TELEMETRY, SETTINGS, PUSH)
+# MOBILE & WEB APP ENDPOINTS (FEED, LIFELIST, ANALYTICS, SETTINGS, PUSH)
 # ============================================================================
 @app.get("/api/v1/sightings")
-def list_sightings(limit: int = 30, only_birds: bool = False):
+def list_sightings(limit: int = 50, only_birds: bool = False):
     query = "SELECT * FROM sightings "
     if only_birds:
         query += "WHERE is_bird = 1 "
@@ -755,20 +695,45 @@ def list_sightings(limit: int = 30, only_birds: bool = False):
     return [dict(r) for r in rows]
 
 
-class CorrectionPayload(BaseModel):
-    species: str
+class SightingUpdatePayload(BaseModel):
+    species: Optional[str] = None
+    favorite: Optional[bool] = None
+    user_notes: Optional[str] = None
 
 
 @app.patch("/api/v1/sightings/{sighting_id}")
-def correct_species(sighting_id: str, body: CorrectionPayload):
+def update_sighting(sighting_id: str, body: SightingUpdatePayload):
+    updates = []
+    params = []
+    if body.species is not None:
+        updates.append("user_corrected_species=?, is_bird=1")
+        params.append(body.species.strip())
+    if body.favorite is not None:
+        updates.append("favorite=?")
+        params.append(int(body.favorite))
+    if body.user_notes is not None:
+        updates.append("user_notes=?")
+        params.append(body.user_notes.strip())
+    if not updates:
+        return {"status": "noop"}
+    params.append(sighting_id)
     with get_conn() as conn:
-        cur = conn.execute(
-            "UPDATE sightings SET user_corrected_species=?, is_bird=1 WHERE id=?",
-            (body.species.strip(), sighting_id),
-        )
+        cur = conn.execute(f"UPDATE sightings SET {', '.join(updates)} WHERE id=?", params)
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Sighting not found")
-    return {"status": "updated", "species": body.species.strip()}
+    return {"status": "updated"}
+
+
+@app.delete("/api/v1/sightings/{sighting_id}")
+def delete_sighting(sighting_id: str):
+    with get_conn() as conn:
+        row = conn.execute("SELECT image_path, thumb_path FROM sightings WHERE id=?", (sighting_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Sighting not found")
+        conn.execute("DELETE FROM sightings WHERE id=?", (sighting_id,))
+    (IMG_DIR / f"{Path(sighting_id).name}.jpg").unlink(missing_ok=True)
+    (THUMB_DIR / f"{Path(sighting_id).name}.jpg").unlink(missing_ok=True)
+    return {"status": "deleted"}
 
 
 @app.get("/api/v1/lifelist")
@@ -779,14 +744,55 @@ def get_lifelist():
             SELECT COALESCE(user_corrected_species, verified_species) AS species,
                    COUNT(*) AS visits,
                    MIN(timestamp) AS first_seen,
-                   MAX(timestamp) AS last_seen
-            FROM sightings
+                   MAX(timestamp) AS last_seen,
+                   MAX(classifier_confidence) AS best_confidence,
+                   SUM(COALESCE(favorite, 0)) AS favorites,
+                   (SELECT image_path FROM sightings s2
+                    WHERE s2.is_bird = 1
+                      AND COALESCE(s2.user_corrected_species, s2.verified_species) = COALESCE(s1.user_corrected_species, s1.verified_species)
+                    ORDER BY s2.classifier_confidence DESC, s2.timestamp DESC LIMIT 1) AS best_image
+            FROM sightings s1
             WHERE is_bird = 1
             GROUP BY species
-            ORDER BY visits DESC
+            ORDER BY visits DESC, last_seen DESC
             """
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+@app.get("/api/v1/analytics")
+def get_analytics(device_id: str = "feeder-01"):
+    hours = [0] * 24
+    days_seen = set()
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT timestamp, favorite FROM sightings WHERE is_bird = 1"
+        ).fetchall()
+        unique_species = conn.execute(
+            "SELECT COUNT(DISTINCT COALESCE(user_corrected_species, verified_species)) FROM sightings WHERE is_bird = 1"
+        ).fetchone()[0]
+        dev = conn.execute(
+            "SELECT rejected_count, min_confidence FROM feeder_status WHERE device_id=?",
+            (device_id,),
+        ).fetchone()
+
+    favs = 0
+    for r in rows:
+        dt = datetime.fromtimestamp(r["timestamp"])
+        hours[dt.hour] += 1
+        days_seen.add(dt.date())
+        if r["favorite"]:
+            favs += 1
+
+    return {
+        "total_visits": len(rows),
+        "unique_species": unique_species,
+        "favorites_count": favs,
+        "active_days": len(days_seen),
+        "rejected_count": dev["rejected_count"] if dev else 0,
+        "min_confidence": float(dev["min_confidence"]) if (dev and dev["min_confidence"] is not None) else DEFAULT_MIN_CONFIDENCE,
+        "hourly_histogram": hours,
+    }
 
 
 @app.get("/api/v1/feeder/status/{device_id}")
@@ -808,6 +814,11 @@ def get_feeder_status(device_id: str):
             "fw_version": "unknown",
             "snapshot_requested": False,
             "seed_low": False,
+            "min_confidence": DEFAULT_MIN_CONFIDENCE,
+            "rejected_count": 0,
+            "cooldown_sec": 30,
+            "country_iso3": "USA",
+            "admin1_region": "NC",
         }
     mv = row["battery_mv"]
     pct = max(0, min(100, int((mv - 3200) / (4180 - 3200) * 100))) if mv > 0 else 0
@@ -830,10 +841,7 @@ def request_remote_check(device_id: str):
             """,
             (device_id,),
         )
-    return {
-        "status": "queued",
-        "message": "Feeder will snap a live diagnostic photo on its next wake.",
-    }
+    return {"status": "queued", "message": "Feeder will snap a live photo on its next wake."}
 
 
 class DeviceSettingsPayload(BaseModel):
@@ -841,20 +849,23 @@ class DeviceSettingsPayload(BaseModel):
     country_iso3: str = "USA"
     admin1_region: str = "NC"
     notify_squirrels: bool = False
+    min_confidence: float = 0.85
 
 
 @app.patch("/api/v1/feeder/settings/{device_id}")
 def update_device_settings(device_id: str, body: DeviceSettingsPayload):
+    clamped_conf = max(0.50, min(0.99, float(body.min_confidence)))
     with get_conn() as conn:
         conn.execute(
             """
-            INSERT INTO feeder_status(device_id, cooldown_sec, country_iso3, admin1_region, notify_squirrels)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO feeder_status(device_id, cooldown_sec, country_iso3, admin1_region, notify_squirrels, min_confidence)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(device_id) DO UPDATE SET
                 cooldown_sec=excluded.cooldown_sec,
                 country_iso3=excluded.country_iso3,
                 admin1_region=excluded.admin1_region,
-                notify_squirrels=excluded.notify_squirrels
+                notify_squirrels=excluded.notify_squirrels,
+                min_confidence=excluded.min_confidence
             """,
             (
                 device_id,
@@ -862,9 +873,10 @@ def update_device_settings(device_id: str, body: DeviceSettingsPayload):
                 body.country_iso3.upper()[:3],
                 body.admin1_region.upper()[:8],
                 int(body.notify_squirrels),
+                clamped_conf,
             ),
         )
-    return {"status": "updated"}
+    return {"status": "updated", "min_confidence": clamped_conf}
 
 
 class PushTokenPayload(BaseModel):

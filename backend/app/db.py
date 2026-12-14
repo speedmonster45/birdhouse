@@ -15,13 +15,19 @@ for _d in (IMG_DIR, THUMB_DIR, OTA_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 
-def get_conn(db_path: Path | None = None) -> sqlite3.Connection:
+def get_conn(db_path: Optional[Path] = None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path or DB_PATH))
     conn.row_factory = sqlite3.Row
     return conn
 
 
-def init_db(db_path: Path | None = None) -> None:
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, col_def: str) -> None:
+    cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+
+
+def init_db(db_path: Optional[Path] = None) -> None:
     with get_conn(db_path) as conn:
         conn.executescript(
             """
@@ -45,7 +51,9 @@ def init_db(db_path: Path | None = None) -> None:
                 field_note TEXT,
                 seed_low INTEGER DEFAULT 0,
                 user_corrected_species TEXT,
-                notified INTEGER DEFAULT 0
+                notified INTEGER DEFAULT 0,
+                favorite INTEGER DEFAULT 0,
+                user_notes TEXT DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_sightings_time ON sightings(timestamp DESC);
             CREATE INDEX IF NOT EXISTS idx_sightings_species ON sightings(is_bird, verified_species);
@@ -61,7 +69,9 @@ def init_db(db_path: Path | None = None) -> None:
                 cooldown_sec INTEGER DEFAULT 30,
                 country_iso3 TEXT DEFAULT 'USA',
                 admin1_region TEXT DEFAULT 'NC',
-                notify_squirrels INTEGER DEFAULT 0
+                notify_squirrels INTEGER DEFAULT 0,
+                min_confidence REAL DEFAULT 0.85,
+                rejected_count INTEGER DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS push_tokens (
@@ -72,3 +82,8 @@ def init_db(db_path: Path | None = None) -> None:
             );
             """
         )
+        # Safe forward migrations for existing local databases
+        _ensure_column(conn, "sightings", "favorite", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "sightings", "user_notes", "TEXT DEFAULT ''")
+        _ensure_column(conn, "feeder_status", "min_confidence", "REAL DEFAULT 0.85")
+        _ensure_column(conn, "feeder_status", "rejected_count", "INTEGER DEFAULT 0")
