@@ -86,9 +86,9 @@ const TOUR_STEPS = [
   },
   {
     tab: "lifelist",
-    selector: "#tracker-panel",
-    title: "Life List Milestones & Peak Hours",
-    body: "Unlock backyard ornithology badges, watch your species progress grow, and spot peak visiting hours across the day."
+    selector: "#milestone-panel",
+    title: "Life List Milestones & Badges",
+    body: "Unlock backyard ornithology badges, watch your species progress grow, and scroll below for 24-hour peak visiting hours."
   },
   {
     tab: "settings",
@@ -363,14 +363,20 @@ function positionSpotlightAndPopover() {
   const ph = pop.offsetHeight;
 
   if (isMobile) {
-    // On mobile: center horizontally and dock strictly opposite the highlighted zone
-    // so the card NEVER overlaps the highlight and NEVER drifts off-screen!
+    // On mobile: always clamp popover strictly inside visible viewport (above bottom nav)
     const popLeft = Math.round((vw - pw) / 2);
-    const targetCenterY = spotTop + spotH / 2;
-    const dockAtBottom = targetCenterY < vh * 0.52;
-    const popTop = dockAtBottom
-      ? Math.max(70, vh - ph - 74) // Safely above bottom nav bar
-      : Math.min(vh - ph - 74, 72); // Safely below sticky header
+    const spaceBelow = vh - 72 - (spotTop + spotH);
+    const spaceAbove = spotTop - 68;
+    let popTop;
+    if (spaceBelow >= ph + 10) {
+      popTop = spotTop + spotH + 10;
+    } else if (spaceAbove >= ph + 10) {
+      popTop = spotTop - ph - 10;
+    } else {
+      // Target fills most of viewport -> pin cleanly at bottom above nav bar
+      popTop = vh - ph - 72;
+    }
+    popTop = Math.max(66, Math.min(vh - ph - 70, popTop));
     pop.style.left = `${Math.max(10, popLeft)}px`;
     pop.style.top = `${Math.round(popTop)}px`;
     return;

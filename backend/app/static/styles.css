@@ -434,9 +434,9 @@ body.tour-locked {
 }
 
 /* Smooth Left-Wipe Transition Between Main App & Hidden 3D CAD Stage */
+/* NOTE: Never set will-change:transform on #app-shell at rest, as it traps position:fixed children! */
 #app-shell {
   transition: transform 0.52s cubic-bezier(0.76, 0, 0.24, 1), opacity 0.42s ease;
-  will-change: transform;
 }
 body.cad-open { overflow: hidden; }
 body.cad-open #app-shell {

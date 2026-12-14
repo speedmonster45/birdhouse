@@ -88,7 +88,7 @@
     <!-- TAB 2: LIFE LIST & TRACKERS -->
     <section id="tab-lifelist" class="hidden" aria-label="Species life list and trackers">
       <div id="tracker-panel" class="tracker-grid">
-        <div class="panel">
+        <div id="milestone-panel" class="panel">
           <h2>Yard Milestone Tracker</h2>
           <p class="panel-sub" id="milestone-sub">Build your backyard ornithology list — only ≥ 85% verified matches count.</p>
           <div class="kv-row" style="border:0;padding:0">
@@ -191,8 +191,9 @@
       <span class="nav-icon" aria-hidden="true">🎛️</span><span>Feeder &amp; Settings</span>
     </button>
   </nav>
+  </div><!-- /#app-shell -->
 
-  <!-- Bird Detail Lightbox Modal -->
+  <!-- Viewport-Fixed Overlays (Direct children of <body> so position:fixed ALWAYS locks to viewport!) -->
   <div id="lightbox" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="lb-title" onclick="if(event.target===this)closeLightbox()">
     <div class="modal-card" id="lightbox-content"></div>
   </div>
@@ -202,7 +203,7 @@
   <div id="tour-spotlight" class="tour-spotlight hidden" aria-hidden="true"></div>
   <div id="tour-popover" class="tour-popover hidden" role="dialog" aria-modal="true" aria-labelledby="tour-title">
     <div class="tour-head-row">
-      <span class="tour-step-pill" id="tour-pill">STEP 1 OF 5</span>
+      <span class="tour-step-pill" id="tour-pill">STEP 1 / 5</span>
       <div class="tour-dots" id="tour-dots"></div>
     </div>
     <h3 id="tour-title">Welcome to AvianLens S3</h3>
@@ -218,7 +219,6 @@
 
   <!-- Global Accessible Hover Tooltip -->
   <div id="ui-tooltip" class="ui-tooltip" role="tooltip"></div>
-  </div><!-- /#app-shell -->
 
   <!-- Hidden Lazy-Loaded Interactive 3D Hardware Showcase (Loads ONLY on bird icon click!) -->
   <section id="cad-stage" class="cad-stage" aria-label="Interactive 3D AvianLens S3 Assembly Viewer" aria-hidden="true">
