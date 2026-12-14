@@ -174,13 +174,17 @@ void runBleProvisioningMode() {
     String apSsid  = String("AvianLens-Setup-") + suffix;
     Serial.println("[SETUP] Starting Dual Provisioning -> BLE: " + bleName + " | SoftAP: " + apSsid);
 
-    // 1. Start SoftAP Captive Portal immediately (instant iPhone Safari onboarding)
+    // 1. Start SoftAP Captive Portal immediately (explicit 192.168.4.1 + iOS 302 redirect)
     WiFi.mode(WIFI_AP_STA);
-    WiFi.softAP(apSsid.c_str(), BLE_POP_PIN);
-    delay(150);
+    IPAddress apIP(192, 168, 4, 1);
+    WiFi.softAPConfig(apIP, apIP, IPAddress(255, 255, 255, 0));
+    WiFi.softAP(apSsid.c_str(), BLE_POP_PIN, 6);
+    delay(250);
+    Serial.println("[SETUP] SoftAP IP: " + WiFi.softAPIP().toString());
 
     DNSServer dns;
-    dns.start(53, "*", WiFi.softAPIP());
+    dns.setErrorReplyCode(DNSReplyCode::NoError);
+    dns.start(53, "*", apIP);
 
     WebServer server(80);
     bool provisioned = false;
@@ -193,13 +197,25 @@ void runBleProvisioningMode() {
         "<body><div class='card'><h2>AvianLens S3 Wi-Fi Setup</h2><form method='POST' action='/save'>"
         "<input name='ssid' placeholder='Home 2.4 GHz Wi-Fi SSID' required>"
         "<input name='pass' type='password' placeholder='Wi-Fi Password'>"
-        "<input name='api_url' placeholder='Backend URL (http://192.168.1.50:8000)' required>"
+        "<input name='api_url' value='http://192.168.86.134:8000' placeholder='Backend URL' required>"
         "<input name='api_key' placeholder='API Key' value='dev-feeder-key'>"
         "<input name='device_id' placeholder='Feeder ID' value='feeder-01'>"
         "<button type='submit'>Save & Connect Feeder</button></form></div></body></html>";
 
     server.on("/", HTTP_GET, [&]() { server.send(200, "text/html", htmlForm); });
-    server.onNotFound([&]() { server.send(200, "text/html", htmlForm); });
+    // Trigger automatic iOS / Android Captive Portal popup sheet!
+    server.on("/hotspot-detect.html", HTTP_GET, [&]() {
+        server.sendHeader("Location", "http://192.168.4.1/", true);
+        server.send(302, "text/plain", "");
+    });
+    server.on("/generate_204", HTTP_GET, [&]() {
+        server.sendHeader("Location", "http://192.168.4.1/", true);
+        server.send(302, "text/plain", "");
+    });
+    server.onNotFound([&]() {
+        server.sendHeader("Location", "http://192.168.4.1/", true);
+        server.send(302, "text/plain", "");
+    });
     server.on("/save", HTTP_POST, [&]() {
         String ssid   = server.arg("ssid");
         String pass   = server.arg("pass");
@@ -250,7 +266,12 @@ void runBleProvisioningMode() {
     pAdv->start();
 
     unsigned long startMs = millis();
-    while (!provisioned && millis() - startMs < BLE_PROVISION_TIMEOUT) {
+#ifdef BENCH_CAM_ONLY
+    const unsigned long provTimeoutMs = 1800000UL; // Stay awake 30 min in bench/demo setup mode
+#else
+    const unsigned long provTimeoutMs = BLE_PROVISION_TIMEOUT;
+#endif
+    while (!provisioned && millis() - startMs < provTimeoutMs) {
         dns.processNextRequest();
         server.handleClient();
 
