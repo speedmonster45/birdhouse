@@ -28,7 +28,7 @@ def test_full_sighting_and_correction_flow():
     headers = {
         "X-Api-Key": API_KEY,
         "X-Device-Id": "test-feeder",
-        "X-Trigger": "bird_perch",
+        "X-Trigger": "manual_check",
         "X-Distance-Mm": "215",
         "X-Battery-Mv": "4020",
         "X-Rssi": "-62",

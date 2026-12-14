@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import os
 import sqlite3
 from pathlib import Path
+from typing import Optional
 
 DATA_DIR = Path(os.getenv("DATA_DIR", "./data"))
 IMG_DIR = DATA_DIR / "images"

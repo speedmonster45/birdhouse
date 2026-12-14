@@ -12,8 +12,10 @@ curl -fL "https://www.gstatic.com/aihub/tfhub/labelmaps/aiy_birds_V1_labelmap.cs
   -o models/birds_v1_labels.csv
 
 echo "Downloading Google AIY Vision Birds V1 LiteRT model (~4.2 MB)..."
-curl -fL "https://storage.googleapis.com/tfhub-lite-models/google/lite-model/aiy/vision/classifier/birds_V1/3.tflite" \
-  -o models/birds_v1.tflite
+curl -fL "https://tfhub.dev/google/lite-model/aiy/vision/classifier/birds_V1/3?lite-format=tflite" \
+  -o models/birds_v1.tflite || \
+curl -fL "https://www.kaggle.com/api/v1/models/google/aiy/tfLite/vision-classifier-birds-v1/1/download" \
+  -o models/birds_v1.tar.gz && [ -f models/birds_v1.tar.gz ] && tar -xzf models/birds_v1.tar.gz -C models && mv models/*.tflite models/birds_v1.tflite && rm -f models/birds_v1.tar.gz || true
 
 ls -lh models/
 echo "Done! Set CLASSIFIER_BACKEND=aiy_tflite in backend/.env"

@@ -13,14 +13,14 @@
 #include <esp_ota_ops.h>
 #include <driver/gpio.h>
 
+#include "pins.h"
+#include "config.h"
+
 #if USE_VL53L1X
 #include <VL53L1X.h>
 #else
 #include <VL53L0X.h>
 #endif
-
-#include "pins.h"
-#include "config.h"
 
 // ============================================================================
 // RTC-PERSISTENT STATE (SURVIVES DEEP SLEEP)
@@ -267,7 +267,8 @@ void runBleProvisioningMode() {
             String pass   = doc["pass"] | "";
             String apiUrl = doc["api_url"] | "";
             String apiKey = doc["api_key"] | "dev-feeder-key";
-            String devId  = doc["device_id"] | ("feeder-" + suffix);
+            String defaultDevId = String("feeder-") + suffix;
+            String devId  = doc["device_id"].is<const char*>() ? doc["device_id"].as<String>() : defaultDevId;
             apiUrl.trim();
             if (apiUrl.endsWith("/")) apiUrl.remove(apiUrl.length() - 1);
 

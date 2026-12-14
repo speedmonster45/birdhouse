@@ -12,6 +12,7 @@ backend/models/
 
 # Firmware / PlatformIO
 firmware/.pio/
+firmware/.venv/
 firmware/.vscode/
 
 # CAD Exports

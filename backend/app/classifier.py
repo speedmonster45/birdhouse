@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import io
 import json
 import os
@@ -67,7 +69,7 @@ def compute_dhash_and_thumbnail(
 def hamming_distance_hex(h1: Optional[str], h2: Optional[str]) -> int:
     if not h1 or not h2 or len(h1) != len(h2):
         return 64
-    return (int(h1, 16) ^ int(h2, 16)).bit_count()
+    return bin(int(h1, 16) ^ int(h2, 16)).count("1")
 
 
 class GoogleBirdClassifier:
