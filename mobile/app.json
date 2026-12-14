@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "AvianLens S3",
+    "slug": "avianlens-s3",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.avianlens.feeder",
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "AvianLens uses Bluetooth LE to configure your smart bird feeder's home Wi-Fi credentials.",
+        "NSBluetoothPeripheralUsageDescription": "AvianLens connects to nearby AvianLens feeders over Bluetooth LE."
+      }
+    },
+    "android": {
+      "package": "com.avianlens.feeder",
+      "permissions": [
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ]
+    },
+    "plugins": [
+      "expo-notifications",
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "modes": ["central"],
+          "bluetoothAlwaysPermission": "Allow AvianLens to pair with your smart bird feeder over Bluetooth."
+        }
+      ]
+    ]
+  }
+}

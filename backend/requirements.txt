@@ -1,0 +1,18 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pillow==11.0.0
+numpy==2.1.3
+imagehash==4.3.1
+httpx==0.28.1
+python-dotenv==1.0.1
+pytest==8.3.4
+
+# Fast lightweight Tier-2 classifier (Google AIY Vision Birds V1, ~4MB RAM)
+ai-edge-litert==1.0.1
+
+# Optional Tier-2 multimodal verification & field guide notes (Gemini 2.5 Flash)
+google-genai==1.5.0
+
+# Recommended full Tier-2 classifier (MegaDetector v5a + 2,000+ species + regional geofencing):
+# Uncomment below if deploying on >= 4 GB RAM (Cloud Run / Mini-PC / Pi 5):
+# speciesnet==4.0.1

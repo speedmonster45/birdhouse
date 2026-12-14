@@ -1,0 +1,20 @@
+Ref,Category,Component,Exact_Part_Spec,Qty,Unit_Cost_USD,Total_Cost_USD,Notes
+U1,Electronics,MCU + Camera + Antenna,Seeed Studio XIAO ESP32-S3 Sense (8MB PSRAM / 8MB Flash / OV2640 or OV3660 / u.FL ant),1,13.99,13.99,Lock-in platform; includes external u.FL antenna
+U2,Electronics,Time-of-Flight Sensor,Pololu or Adafruit VL53L1X Breakout (4m / 4x4 SPAD ROI / 940nm),1,14.95,14.95,Preferred over VL53L0X for sunlight immunity; firmware supports both
+U3,Electronics,PIR Motion Sensor,AM312 Mini PIR Module (2.7-12V / 15uA quiescent),1,2.50,2.50,Wakes ESP32-S3 via EXT1 on GPIO1
+U4,Power,Solar Li-Ion Charger,Adafruit bq24074 Universal USB/DC/Solar Charger (4.4V MPPT-like / <50uA Iq),1,14.95,14.95,Replaces high-Iq 5V boost solar managers; includes THERM NTC pin
+U5,Power,Ultra-Low-Iq 3.3V LDO,XC6220B331MR-G 3.3V 1A LDO Breakout (8uA Iq / 150mV dropout),1,3.50,3.50,Feeds XIAO 3V3 directly; pair with 470uF low-ESR bulk cap
+U6,Power,Sensor Load Switch,TI TPS22860DBVR or Pololu 2808 High-Side Load Switch (10nA off),1,2.25,2.25,Cuts ToF + I2C pull-up + VBAT divider power during deep sleep
+B1,Power,Battery Pack,2x Protected Samsung 35E 18650 (3500mAh each in parallel = 7000mAh) + 2-slot holder,1,14.00,14.00,Must be protected cells (built-in PCM); Kapton-tape RT1 NTC to cells
+PV1,Power,Solar Panel,6V 5W Monocrystalline ETFE Waterproof Solar Panel (IP65 ~165x135x3mm),1,12.50,12.50,Mount on 12mm PLA-CF standoffs to prevent PLA roof heat warp
+SW1,Electronics,Sealed Provisioning Trigger,Normally-Open Glass Magnetic Reed Switch (2x14mm) + N52 Neodymium Magnet (10x3mm),1,1.50,1.50,Zero enclosure hole; mounts in 1.8mm blind pocket inside rear door
+RT1,Power,Temperature Cutoff Sensor,10k Ohm NTC Thermistor (B=3950),1,0.50,0.50,Wired to BQ24074 THERM pin to block <2C and >45C charging
+PASS,Electronics,Passives & Wiring Kit,470uF 6.3V low-ESR cap + 2x100k 1% + 0.1uF + 2x4.7k + 2x100k + 22AWG silicone + JST-XH,1,6.00,6.00,Add MG Chemicals 422C silicone conformal coat on exposed solder joints
+OPT1,Optics,Camera Optical Window,Clear Cast Acrylic (PMMA) or AR Borosilicate Glass 55x40x2.0mm,1,3.00,3.00,Bedded into TPU window seal with neutral-cure silicone
+OPT2,Optics,ToF Cover Window,0.5mm Clear PMMA / Microscope Cover Slip 12x8mm,1,0.50,0.50,Requires 0.8mm black PLA-CF crosstalk baffle between TX and RX
+OPT3,Optics,Side Seed Level Windows,Clear Cast Acrylic 38x100x2.0mm,2,1.50,3.00,Bedded into side hopper pockets with neutral-cure silicone
+INS1,Fasteners,Brass Heat-Set Inserts,M3 x 5.7mm (OD 4.6mm) Knurled Brass Heat-Set Inserts,22,0.16,3.52,Install at 210C (PLA) or 225C (PLA-CF)
+SCR1,Fasteners,M3 Stainless Screws & Washers,A4/316 Stainless Socket Head Cap Screws (12x M3x10 / 6x M3x16 / 4x M3x20) + 12x washers,22,0.25,5.50,Use 316 marine-grade stainless to prevent outdoor rust streaks
+MSH1,Weatherproofing,Vent Insect Screen,316 Stainless Steel 100-Mesh Screen (25x25mm),1,1.00,1.00,Glued inside bottom rear labyrinth breather port
+SEAL,Weatherproofing,Sealant & UV Coating,GE Silicone II Neutral-Cure Clear + Krylon UV-Resistant Matte Clear Spray,1,10.00,10.00,NEVER use acetic-acid RTV near electronics; 3 coats UV clear on outer PLA
+FIL,3D Printing,Filament Allocation,~380g Matte Ivory/White PLA + ~130g Matte Black PLA-CF + ~55g TPU 95A,1,14.00,14.00,From existing inventory; Bambu Lab P2S 0.4mm hardened nozzle

@@ -1,0 +1,25 @@
+# OS
+.DS_Store
+
+# Python / Backend
+backend/.venv/
+backend/__pycache__/
+backend/**/__pycache__/
+backend/.pytest_cache/
+backend/.env
+backend/data/
+backend/models/
+
+# Firmware / PlatformIO
+firmware/.pio/
+firmware/.vscode/
+
+# CAD Exports
+cad/exports/
+
+# Mobile / Expo
+mobile/node_modules/
+mobile/.expo/
+mobile/ios/
+mobile/android/
+mobile/dist/
