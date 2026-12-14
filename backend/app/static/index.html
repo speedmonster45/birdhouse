@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AvianLens S3 — Backyard Bird Sanctuary</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div id="app-shell">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-lockup">
+        <button id="brand-easter-egg" class="brand-mark" onclick="openHidden3DShowcase()" aria-label="AvianLens S3 Hardware Explorer">🐦</button>
+        <div>
+          <h1 class="brand-title">AvianLens S3</h1>
+          <div class="brand-sub">
+            <span id="hdr-dot" class="status-dot idle"></span>
+            <span id="hdr-status">Connecting to feeder...</span>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-usb-snap" class="btn btn-primary" onclick="triggerUsbSnap()" data-tooltip="Pull a live 1024×768 photo straight from your ESP32-S3 camera over USB-C and classify it">
+          📷 Snap USB Photo
+        </button>
+        <button class="btn btn-ghost" id="theme-btn" onclick="toggleTheme()" data-tooltip="Switch between Day & Night theme (Auto follows sunset/sunrise)">
+          🌙
+        </button>
+        <button class="btn btn-ghost" onclick="refreshAll()" data-tooltip="Refresh sightings, life list, and live feeder telemetry">
+          ↻
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div id="demo-banner" class="demo-strip hidden" role="status">
+    <span>✨ <b>Sample Showcase Active</b> — Preview birds stay visible until your first real photo is captured (or turned off in Settings).</span>
+    <button onclick="openTour(0)" data-tooltip="Walk through highlighted app features step-by-step">Start Guided Tour</button>
+    <button onclick="setShowcaseEnabled(false)" data-tooltip="Hide sample showcase birds now">Hide Samples</button>
+  </div>
+
+  <main class="container">
+    <!-- Hero Bento Metrics -->
+    <section id="bento-stats" class="bento-stats" aria-label="Sanctuary summary metrics">
+      <div class="stat-card">
+        <div class="stat-label">Species Discovered</div>
+        <div class="stat-value" id="stat-species">0</div>
+        <div class="stat-hint" id="stat-species-hint">Yard life list</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Verified Visits</div>
+        <div class="stat-value" id="stat-visits">0</div>
+        <div class="stat-hint" id="stat-gate-hint">Strict ≥ 85% AI gate</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Noise Filtered</div>
+        <div class="stat-value" id="stat-rejected">0</div>
+        <div class="stat-hint">Low-match / non-birds blocked</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Feeder Power</div>
+        <div class="stat-value" id="stat-battery">--</div>
+        <div class="stat-hint" id="stat-rssi">Waiting for telemetry</div>
+      </div>
+    </section>
+
+    <!-- Rejected Preview Card (shown when USB snap < 85%) -->
+    <div id="reject-banner" class="reject-card hidden" role="alert"></div>
+
+    <!-- TAB 1: SIGHTINGS FEED -->
+    <section id="tab-feed" aria-label="Bird sightings feed">
+      <div id="feed-toolbar" class="toolbar">
+        <input id="search-input" class="search-input" type="search" placeholder="Search species or field notes..." oninput="renderAll()" aria-label="Search sightings">
+        <div id="filter-pills" class="pill-row"></div>
+      </div>
+      <div id="feed-grid" class="feed-grid"></div>
+    </section>
+
+    <!-- TAB 2: LIFE LIST & TRACKERS -->
+    <section id="tab-lifelist" class="hidden" aria-label="Species life list and trackers">
+      <div id="tracker-panel" class="tracker-grid">
+        <div class="panel">
+          <h2>Yard Milestone Tracker</h2>
+          <p class="panel-sub" id="milestone-sub">Build your backyard ornithology list — only ≥ 85% verified matches count.</p>
+          <div class="kv-row" style="border:0;padding:0">
+            <strong id="milestone-rank">Novice Birder</strong>
+            <span id="milestone-count">0 / 10 species</span>
+          </div>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+            <div id="milestone-fill" class="progress-fill" style="width:0%"></div>
+          </div>
+          <div id="achievements-grid" class="badges-grid"></div>
+        </div>
+
+        <div class="panel">
+          <h2>24-Hour Peak Visiting Hours</h2>
+          <p class="panel-sub">Discover when birds visit your feeder most often.</p>
+          <div id="hour-chart" class="hour-chart"></div>
+          <div class="hour-labels">
+            <span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>11p</span>
+          </div>
+        </div>
+      </div>
+
+      <h2 style="font-family:Georgia,serif;margin:0 0 12px">Discovered Species</h2>
+      <div id="life-grid" class="life-grid"></div>
+    </section>
+
+    <!-- TAB 3: FEEDER HEALTH & SETTINGS -->
+    <section id="tab-settings" class="hidden" aria-label="Feeder telemetry and settings">
+      <div class="settings-grid">
+        <div class="panel">
+          <h2>Feeder Telemetry &amp; Controls</h2>
+          <p class="panel-sub">Live status from your XIAO ESP32-S3 Sense.</p>
+          <div id="telemetry-rows"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">
+            <button class="btn btn-primary" onclick="triggerUsbSnap()" data-tooltip="Capture a live frame from your USB-connected ESP32-S3 camera right now">📷 Snap Live USB Photo</button>
+            <button class="btn btn-subtle" onclick="queueRemoteSnap()" data-tooltip="Ask a wireless solar feeder to take a diagnostic photo on its next wake">📡 Queue Wi-Fi Snapshot</button>
+            <a class="btn btn-subtle" href="/setup" data-tooltip="Configure home 2.4 GHz Wi-Fi over USB-C or Bluetooth LE">⚙️ Wi-Fi / BLE Setup</a>
+          </div>
+        </div>
+
+        <div id="settings-panel" class="panel">
+          <h2>AI Filter &amp; App Preferences</h2>
+          <p class="panel-sub">Tune your accuracy threshold, automatic night theme, and sample showcase.</p>
+
+          <div class="form-group">
+            <label for="set-min-conf">Minimum Bird Match Threshold: <strong id="conf-readout">85%</strong></label>
+            <input id="set-min-conf" type="range" min="50" max="98" step="1" value="85" style="width:100%" oninput="document.getElementById('conf-readout').textContent=this.value+'%'">
+          </div>
+
+          <div class="form-group">
+            <label for="set-theme-mode">Appearance Schedule</label>
+            <select id="set-theme-mode" onchange="setThemeMode(this.value)" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--ink);font-size:14px">
+              <option value="auto">Auto — Night Mode 7 PM–7 AM (Time-Based)</option>
+              <option value="light">Always Day (Morning Meadow)</option>
+              <option value="dark">Always Night (Twilight Canopy)</option>
+            </select>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div class="form-group">
+              <label for="set-country">Country (ISO3)</label>
+              <input id="set-country" type="text" value="USA" maxlength="3">
+            </div>
+            <div class="form-group">
+              <label for="set-region">State / Region</label>
+              <input id="set-region" type="text" value="NC" maxlength="8">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="set-cooldown">Hardware Perch Cooldown (seconds)</label>
+            <input id="set-cooldown" type="number" value="30" min="10" max="600">
+          </div>
+
+          <button class="btn btn-primary" style="width:100%;margin-bottom:16px" onclick="saveSettings()" data-tooltip="Save minimum confidence threshold, geofence, and cooldown to backend">Save AI &amp; Feeder Settings</button>
+
+          <div class="switch-row">
+            <div>
+              <strong style="font-size:14px">Sample Birds Showcase</strong>
+              <div style="font-size:12px;color:var(--ink-soft)">Auto-hides once a real photo is captured</div>
+            </div>
+            <input id="toggle-showcase" type="checkbox" onchange="setShowcaseEnabled(this.checked)" data-tooltip="Toggle sample preview birds on or off" style="width:20px;height:20px;cursor:pointer">
+          </div>
+
+          <button class="btn btn-subtle" style="width:100%" onclick="replayTour()" data-tooltip="Replay the interactive spotlight walkthrough of each UI section">✨ Replay Spotlight Guided Tour</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Bottom Tab Navigation -->
+  <nav class="bottom-nav" aria-label="Main navigation">
+    <button id="nav-feed" class="nav-tab active" onclick="showTab('feed')" data-tooltip="Browse verified bird photos, filter by species, and inspect AI confidence">
+      <span class="nav-icon" aria-hidden="true">🏡</span><span>Feed</span>
+    </button>
+    <button id="nav-lifelist" class="nav-tab" onclick="showTab('lifelist')" data-tooltip="Track yard milestones, unlocked badges, and 24-hour peak visiting hours">
+      <span class="nav-icon" aria-hidden="true">🏆</span><span>Life List</span>
+    </button>
+    <button id="nav-settings" class="nav-tab" onclick="showTab('settings')" data-tooltip="View battery/RSSI telemetry, tune the 85% filter, and adjust theme & tour">
+      <span class="nav-icon" aria-hidden="true">🎛️</span><span>Feeder &amp; Settings</span>
+    </button>
+  </nav>
+
+  <!-- Bird Detail Lightbox Modal -->
+  <div id="lightbox" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="lb-title" onclick="if(event.target===this)closeLightbox()">
+    <div class="modal-card" id="lightbox-content"></div>
+  </div>
+
+  <!-- Non-Blurred Spotlight Highlight + Compact Guided Tour Popover -->
+  <div id="tour-spotlight" class="tour-spotlight hidden" aria-hidden="true"></div>
+  <div id="tour-popover" class="tour-popover hidden" role="dialog" aria-modal="false" aria-labelledby="tour-title">
+    <span class="tour-step-pill" id="tour-pill">STEP 1 OF 5</span>
+    <h3 id="tour-title">Welcome to AvianLens S3</h3>
+    <p id="tour-body"></p>
+    <div class="tour-dots" id="tour-dots"></div>
+    <div class="tour-actions">
+      <button class="text-link" onclick="closeTourOnly()" data-tooltip="Close the walkthrough while keeping sample birds until your first real capture">Close Tour</button>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-subtle" id="tour-prev" onclick="stepTour(-1)" style="padding:7px 11px">Back</button>
+        <button class="btn btn-primary" id="tour-next" onclick="stepTour(1)" style="padding:7px 12px">Next →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Global Accessible Hover Tooltip -->
+  <div id="ui-tooltip" class="ui-tooltip" role="tooltip"></div>
+  </div><!-- /#app-shell -->
+
+  <!-- Hidden Lazy-Loaded Interactive 3D Hardware Showcase (Loads ONLY on bird icon click!) -->
+  <section id="cad-stage" class="cad-stage" aria-label="Interactive 3D AvianLens S3 Assembly Viewer" aria-hidden="true">
+    <div class="cad-topbar">
+      <div class="cad-title-group">
+        <button class="cad-ctrl-btn" onclick="closeHidden3DShowcase()" data-tooltip="Wipe back to the AvianLens bird feed dashboard">← Back to Sanctuary</button>
+        <div>
+          <h2>AvianLens S3 — Interactive 3D Engineering Assembly</h2>
+          <span>Drag to rotate · Scroll/pinch to zoom · Click any part for material &amp; design annotations</span>
+        </div>
+      </div>
+      <div class="cad-btn-row">
+        <button id="cad-btn-explode" class="cad-ctrl-btn active" data-tooltip="Smoothly animate between assembled and exploded view">💥 Explode View</button>
+        <button id="cad-btn-xray" class="cad-ctrl-btn" data-tooltip="Make outer PLA shell translucent to see inside assembled feeder">👁️ X-Ray Shell</button>
+        <button id="cad-btn-pins" class="cad-ctrl-btn active" data-tooltip="Show or hide floating 3D part ID callouts">🏷️ Labels</button>
+        <button id="cad-btn-spin" class="cad-ctrl-btn" data-tooltip="Toggle smooth turntable auto-rotation">🔄 Spin</button>
+        <button id="cad-btn-reset" class="cad-ctrl-btn" data-tooltip="Reset camera angle and clear selection">⌖ Reset</button>
+      </div>
+    </div>
+
+    <div class="cad-workspace">
+      <div id="cad-canvas-wrap">
+        <div id="cad-pin-layer"></div>
+      </div>
+      <aside class="cad-sidebar" aria-label="Part annotations and material filter">
+        <div id="cad-annotation-card" class="cad-anno-card">
+          <div class="cad-anno-empty">Click any 3D component (or pick from the catalog below) to inspect its material, Bambu P2S print spec, and engineering purpose.</div>
+        </div>
+        <div id="cad-cat-pills" class="cad-chips"></div>
+        <div id="cad-part-list" class="cad-part-list"></div>
+      </aside>
+    </div>
+
+    <div class="cad-controls">
+      <div class="cad-slider-wrap">
+        <span>Assembled</span>
+        <input id="cad-explode-slider" type="range" min="0" max="100" value="0" aria-label="Explode assembly amount">
+        <span>Exploded</span>
+      </div>
+      <span style="font-size:12px;color:#8EA9A1">33 modeled parts · PLA · PLA-CF · TPU 95A · Acrylic · Electronics · 30× M3 Stainless &amp; Brass Inserts</span>
+    </div>
+  </section>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

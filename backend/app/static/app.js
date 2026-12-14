@@ -1,0 +1,840 @@
+const DEVICE_ID = "feeder-01";
+const STORAGE_TOUR_DONE = "avianlens_tour_done_v2";
+const STORAGE_SHOWCASE = "avianlens_showcase_on_v2";
+const STORAGE_THEME_MODE = "avianlens_theme_mode_v2"; // "auto" | "light" | "dark"
+
+// Sample showcase sightings — stay visible until a real photo is captured OR turned off in Settings
+const nowSec = Math.floor(Date.now() / 1000);
+const SAMPLE_SIGHTINGS = [
+  {
+    id: "sample-cardinal",
+    is_sample: true,
+    timestamp: nowSec - 1800,
+    image_path: "/static/samples/cardinal.jpg",
+    trigger_reason: "bird_perch",
+    distance_mm: 218,
+    classifier_species: "Cardinalis cardinalis",
+    verified_species: "Northern Cardinal",
+    classifier_confidence: 0.94,
+    top3_json: JSON.stringify([
+      { species: "Northern Cardinal", confidence: 0.94 },
+      { species: "Pyrrhuloxia", confidence: 0.03 },
+      { species: "Scarlet Tanager", confidence: 0.01 }
+    ]),
+    plumage_notes: "Adult male in vivid crimson breeding plumage with jet-black facial mask.",
+    behavior: "Cracking black-oil sunflower seeds on the ribbed perch",
+    field_note: "Male Northern Cardinals defend feeding territories year-round and often arrive right at sunrise.",
+    favorite: 1,
+    user_notes: ""
+  },
+  {
+    id: "sample-chickadee",
+    is_sample: true,
+    timestamp: nowSec - 7200,
+    image_path: "/static/samples/chickadee.jpg",
+    trigger_reason: "bird_perch",
+    distance_mm: 210,
+    classifier_species: "Poecile atricapillus",
+    verified_species: "Black-capped Chickadee",
+    classifier_confidence: 0.91,
+    top3_json: JSON.stringify([
+      { species: "Black-capped Chickadee", confidence: 0.91 },
+      { species: "Carolina Chickadee", confidence: 0.06 },
+      { species: "Tufted Titmouse", confidence: 0.02 }
+    ]),
+    plumage_notes: "Crisp black cap and bib with bright white cheek patches.",
+    behavior: "Grabbing a single sunflower seed to cache on a nearby branch",
+    field_note: "Chickadees remember thousands of hidden seed caches across winter.",
+    favorite: 0,
+    user_notes: ""
+  },
+  {
+    id: "sample-goldfinch",
+    is_sample: true,
+    timestamp: nowSec - 14400,
+    image_path: "/static/samples/goldfinch.jpg",
+    trigger_reason: "bird_perch",
+    distance_mm: 224,
+    classifier_species: "Spinus tristis",
+    verified_species: "American Goldfinch",
+    classifier_confidence: 0.89,
+    top3_json: JSON.stringify([
+      { species: "American Goldfinch", confidence: 0.89 },
+      { species: "Lesser Goldfinch", confidence: 0.05 },
+      { species: "Yellow Warbler", confidence: 0.02 }
+    ]),
+    plumage_notes: "Bright lemon-yellow body with contrasting black cap and white wingbars.",
+    behavior: "Perching calmly in warm morning sun",
+    field_note: "Strict seed eaters that molt twice a year — turning brilliant gold in spring.",
+    favorite: 1,
+    user_notes: ""
+  }
+];
+
+const TOUR_STEPS = [
+  {
+    tab: "feed",
+    selector: "#bento-stats",
+    title: "Live Sanctuary Metrics & ≥ 85% Gate",
+    body: "Track unique species, verified visits, and automatically blocked low-confidence or non-bird frames at a glance."
+  },
+  {
+    tab: "feed",
+    selector: "#feed-toolbar",
+    title: "Search & Filter Your Visits",
+    body: "Filter sightings by Favorites or specific species, and click any bird card below to inspect Top-3 AI scores and add journal notes."
+  },
+  {
+    tab: "lifelist",
+    selector: "#tracker-panel",
+    title: "Life List Milestones & Peak Hours",
+    body: "Unlock backyard ornithology badges, watch your species progress grow, and spot peak visiting hours across the day."
+  },
+  {
+    tab: "settings",
+    selector: "#settings-panel",
+    title: "AI Threshold, Night Mode & Showcase",
+    body: "Tune the 85% match gate, switch between automatic time-based Night Mode or manual theme, and toggle Sample Birds anytime."
+  },
+  {
+    tab: "feed",
+    selector: "#btn-usb-snap",
+    title: "Capture Your First Real Photo",
+    body: "Tap Snap USB Photo anytime to pull a real frame from your ESP32-S3. Sample birds stay visible until your first real bird photo is saved!"
+  }
+];
+
+let state = {
+  tab: "feed",
+  filter: "all",
+  sightings: [],
+  lifelist: [],
+  analytics: null,
+  status: null,
+  tourStep: 0,
+  tourOpen: false,
+  showcaseActive: false,
+  lastRejected: null
+};
+
+// ============================================================================
+// 1. TIME-DEPENDENT NIGHT MODE + MANUAL TOGGLE
+// ============================================================================
+function isNightTimeNow() {
+  const hr = new Date().getHours();
+  return hr >= 19 || hr < 7; // Night mode 7:00 PM – 6:59 AM
+}
+
+function applyTheme() {
+  const mode = localStorage.getItem(STORAGE_THEME_MODE) || "auto";
+  const resolved = mode === "auto" ? (isNightTimeNow() ? "dark" : "light") : mode;
+  document.documentElement.setAttribute("data-theme", resolved);
+
+  const btn = document.getElementById("theme-btn");
+  if (btn) {
+    btn.textContent = resolved === "dark" ? "☀️" : "🌙";
+    const modeLabel = mode === "auto" ? `Auto (${resolved === "dark" ? "Night" : "Day"})` : `Manual ${resolved === "dark" ? "Night" : "Day"}`;
+    btn.setAttribute("data-tooltip", `Theme: ${modeLabel} — click to switch manually`);
+  }
+  const sel = document.getElementById("set-theme-mode");
+  if (sel) sel.value = mode;
+}
+
+function setThemeMode(mode) {
+  localStorage.setItem(STORAGE_THEME_MODE, mode);
+  applyTheme();
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute("data-theme") || "light";
+  const next = cur === "dark" ? "light" : "dark";
+  localStorage.setItem(STORAGE_THEME_MODE, next);
+  applyTheme();
+}
+
+// ============================================================================
+// 2. ACCESSIBLE VIEWPORT-CLAMPED HOVER TOOLTIPS
+// ============================================================================
+function initTooltips() {
+  const tip = document.getElementById("ui-tooltip");
+  let activeTarget = null;
+
+  function showTip(el) {
+    const text = el.getAttribute("data-tooltip");
+    if (!text) return;
+    activeTarget = el;
+    tip.textContent = text;
+    tip.classList.add("visible");
+
+    const rect = el.getBoundingClientRect();
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    let left = rect.left + rect.width / 2 - tw / 2;
+    left = Math.max(10, Math.min(window.innerWidth - tw - 10, left));
+    let top = rect.bottom + 8;
+    if (top + th > window.innerHeight - 10) {
+      top = rect.top - th - 8;
+    }
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(Math.max(8, top))}px`;
+  }
+
+  function hideTip() {
+    activeTarget = null;
+    tip.classList.remove("visible");
+  }
+
+  document.addEventListener("pointerover", (e) => {
+    const el = e.target.closest?.("[data-tooltip]");
+    if (el && el !== activeTarget) showTip(el);
+  });
+  document.addEventListener("pointerout", (e) => {
+    if (activeTarget && !e.relatedTarget?.closest?.("[data-tooltip]")) hideTip();
+  });
+  document.addEventListener("focusin", (e) => {
+    const el = e.target.closest?.("[data-tooltip]");
+    if (el) showTip(el);
+  });
+  document.addEventListener("focusout", hideTip);
+  window.addEventListener("scroll", hideTip, true);
+}
+
+// ============================================================================
+// 3. SPOTLIGHT GUIDED TOUR & SAMPLE SHOWCASE LIFECYCLE
+//    Samples remain visible until an ACTUAL photo is captured OR turned off!
+// ============================================================================
+function initShowcaseState(realSightingsCount) {
+  const tourDone = localStorage.getItem(STORAGE_TOUR_DONE) === "1";
+  const explicit = localStorage.getItem(STORAGE_SHOWCASE);
+
+  if (realSightingsCount > 0) {
+    // An actual photo exists -> auto-hide showcase unless user manually re-enabled it
+    state.showcaseActive = explicit === "1";
+  } else if (explicit === "0") {
+    state.showcaseActive = false;
+  } else {
+    state.showcaseActive = true;
+  }
+
+  syncShowcaseUi();
+  if (!tourDone && realSightingsCount === 0 && state.showcaseActive) {
+    setTimeout(() => openTour(0), 220);
+  }
+}
+
+function syncShowcaseUi() {
+  const chk = document.getElementById("toggle-showcase");
+  if (chk) chk.checked = state.showcaseActive;
+  document.getElementById("demo-banner").classList.toggle("hidden", !state.showcaseActive);
+}
+
+function setShowcaseEnabled(enabled) {
+  localStorage.setItem(STORAGE_SHOWCASE, enabled ? "1" : "0");
+  state.showcaseActive = enabled;
+  if (!enabled) closeTourOnly();
+  syncShowcaseUi();
+  renderAll();
+}
+
+function autoClearSamplesOnRealCapture() {
+  // Real photo captured -> permanently dismiss samples & tour unless user re-enables in Settings
+  localStorage.setItem(STORAGE_TOUR_DONE, "1");
+  localStorage.setItem(STORAGE_SHOWCASE, "0");
+  state.showcaseActive = false;
+  closeTourOnly();
+  syncShowcaseUi();
+}
+
+function closeTourOnly() {
+  localStorage.setItem(STORAGE_TOUR_DONE, "1");
+  state.tourOpen = false;
+  document.getElementById("tour-spotlight").classList.add("hidden");
+  document.getElementById("tour-popover").classList.add("hidden");
+}
+
+function replayTour() {
+  state.showcaseActive = true;
+  localStorage.setItem(STORAGE_SHOWCASE, "1");
+  syncShowcaseUi();
+  renderAll();
+  openTour(0);
+}
+
+function positionSpotlightAndPopover() {
+  if (!state.tourOpen) return;
+  const step = TOUR_STEPS[state.tourStep];
+  const target = document.querySelector(step.selector);
+  const spot = document.getElementById("tour-spotlight");
+  const pop = document.getElementById("tour-popover");
+
+  if (!target) {
+    spot.classList.add("hidden");
+    return;
+  }
+
+  const r = target.getBoundingClientRect();
+  const pad = 6;
+  spot.classList.remove("hidden");
+  spot.style.top = `${Math.max(4, r.top - pad)}px`;
+  spot.style.left = `${Math.max(4, r.left - pad)}px`;
+  spot.style.width = `${Math.min(window.innerWidth - 8, r.width + pad * 2)}px`;
+  spot.style.height = `${Math.min(window.innerHeight - 8, r.height + pad * 2)}px`;
+
+  pop.classList.remove("hidden");
+  const pw = pop.offsetWidth;
+  const ph = pop.offsetHeight;
+
+  let popLeft = r.left + r.width / 2 - pw / 2;
+  popLeft = Math.max(12, Math.min(window.innerWidth - pw - 12, popLeft));
+
+  // Prefer placing popover cleanly below highlighted element; flip above if tight at bottom
+  let popTop = r.bottom + 14;
+  if (popTop + ph > window.innerHeight - 66) {
+    popTop = r.top - ph - 14;
+  }
+  if (popTop < 68) {
+    popTop = Math.max(72, window.innerHeight - ph - 76);
+  }
+
+  pop.style.left = `${Math.round(popLeft)}px`;
+  pop.style.top = `${Math.round(popTop)}px`;
+}
+
+function openTour(stepIdx) {
+  state.tourStep = stepIdx;
+  state.tourOpen = true;
+  const s = TOUR_STEPS[stepIdx];
+  showTab(s.tab);
+
+  document.getElementById("tour-pill").textContent = `STEP ${stepIdx + 1} OF ${TOUR_STEPS.length}`;
+  document.getElementById("tour-title").textContent = s.title;
+  document.getElementById("tour-body").textContent = s.body;
+  document.getElementById("tour-prev").style.visibility = stepIdx === 0 ? "hidden" : "visible";
+  document.getElementById("tour-next").textContent =
+    stepIdx === TOUR_STEPS.length - 1 ? "Done ✓" : "Next →";
+  document.getElementById("tour-dots").innerHTML = TOUR_STEPS.map(
+    (_, i) => `<span class="tour-dot ${i === stepIdx ? "active" : ""}"></span>`
+  ).join("");
+
+  const target = document.querySelector(s.selector);
+  if (target) {
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  setTimeout(positionSpotlightAndPopover, 260);
+}
+
+function stepTour(delta) {
+  const next = state.tourStep + delta;
+  if (next >= TOUR_STEPS.length) {
+    // Finishing tour closes the spotlight ONLY — samples stay until a real photo is captured!
+    closeTourOnly();
+    showTab("feed");
+    return;
+  }
+  if (next >= 0) openTour(next);
+}
+
+window.addEventListener("resize", positionSpotlightAndPopover);
+window.addEventListener("scroll", positionSpotlightAndPopover, true);
+
+// ============================================================================
+// 4. NAVIGATION & DATA LOADING
+// ============================================================================
+function showTab(t) {
+  state.tab = t;
+  for (const name of ["feed", "lifelist", "settings"]) {
+    document.getElementById("tab-" + name).classList.toggle("hidden", name !== t);
+    document.getElementById("nav-" + name).classList.toggle("active", name === t);
+  }
+}
+
+async function refreshAll(isInitial = false) {
+  try {
+    const [sightings, lifelist, analytics, status] = await Promise.all([
+      fetch("/api/v1/sightings").then((r) => r.json()),
+      fetch("/api/v1/lifelist").then((r) => r.json()),
+      fetch("/api/v1/analytics?device_id=" + DEVICE_ID).then((r) => r.json()),
+      fetch("/api/v1/feeder/status/" + DEVICE_ID).then((r) => r.json())
+    ]);
+    const hadRealBefore = state.sightings.length > 0;
+    state.sightings = sightings;
+    state.lifelist = lifelist;
+    state.analytics = analytics;
+    state.status = status;
+
+    const confPct = Math.round((status.min_confidence ?? 0.85) * 100);
+    document.getElementById("set-min-conf").value = confPct;
+    document.getElementById("conf-readout").textContent = confPct + "%";
+    if (status.country_iso3) document.getElementById("set-country").value = status.country_iso3;
+    if (status.admin1_region) document.getElementById("set-region").value = status.admin1_region;
+    if (status.cooldown_sec) document.getElementById("set-cooldown").value = status.cooldown_sec;
+
+    if (isInitial) {
+      initShowcaseState(sightings.length);
+    } else if (!hadRealBefore && sightings.length > 0) {
+      // First real bird captured by ESP32 or user -> automatically dismiss samples!
+      autoClearSamplesOnRealCapture();
+    }
+
+    renderAll();
+    if (state.tourOpen) setTimeout(positionSpotlightAndPopover, 60);
+  } catch (e) {
+    document.getElementById("hdr-status").textContent = "Backend disconnected";
+  }
+}
+
+function getEffectiveSightings() {
+  return state.showcaseActive ? [...SAMPLE_SIGHTINGS, ...state.sightings] : state.sightings;
+}
+
+function getEffectiveLifeList() {
+  if (!state.showcaseActive) return state.lifelist;
+  const map = new Map();
+  for (const s of getEffectiveSightings()) {
+    const name = s.user_corrected_species || s.verified_species;
+    const prev = map.get(name) || {
+      species: name, visits: 0, first_seen: s.timestamp, last_seen: s.timestamp,
+      best_confidence: 0, best_image: s.image_path, favorites: 0
+    };
+    prev.visits += 1;
+    prev.first_seen = Math.min(prev.first_seen, s.timestamp);
+    prev.last_seen = Math.max(prev.last_seen, s.timestamp);
+    if ((s.classifier_confidence || 0) >= prev.best_confidence) {
+      prev.best_confidence = s.classifier_confidence || 0;
+      prev.best_image = s.image_path;
+    }
+    if (s.favorite) prev.favorites += 1;
+    map.set(name, prev);
+  }
+  return Array.from(map.values()).sort((a, b) => b.visits - a.visits);
+}
+
+// ============================================================================
+// 5. RENDERING
+// ============================================================================
+function renderAll() {
+  const st = state.status || {};
+  const confPct = Math.round((st.min_confidence ?? 0.85) * 100);
+  const sightings = getEffectiveSightings();
+  const lifelist = getEffectiveLifeList();
+
+  const dot = document.getElementById("hdr-dot");
+  dot.classList.toggle("idle", !st.online);
+  document.getElementById("hdr-status").textContent = st.last_seen
+    ? `${st.online ? "Connected" : "Idle"} • v${st.fw_version || "1.0"} • Gate ≥ ${confPct}%`
+    : `USB Camera Ready • Gate ≥ ${confPct}%`;
+
+  document.getElementById("stat-species").textContent = lifelist.length;
+  document.getElementById("stat-visits").textContent = sightings.length;
+  document.getElementById("stat-gate-hint").textContent = `Strict ≥ ${confPct}% AI match gate`;
+  document.getElementById("stat-rejected").textContent =
+    (state.analytics?.rejected_count || 0) + (state.showcaseActive ? 14 : 0);
+  document.getElementById("stat-battery").textContent = st.battery_pct ? `${st.battery_pct}%` : "USB";
+  document.getElementById("stat-rssi").textContent = st.rssi ? `${st.rssi} dBm Wi-Fi` : "Direct USB-C Demo Mode";
+
+  renderRejectBanner();
+  renderFeed(sightings);
+  renderLifeListAndTrackers(sightings, lifelist);
+  renderTelemetry(st, confPct);
+}
+
+function renderRejectBanner() {
+  const el = document.getElementById("reject-banner");
+  const r = state.lastRejected;
+  if (!r) { el.classList.add("hidden"); return; }
+  const pct = Math.round((r.confidence || 0) * 100);
+  const gate = Math.round((r.threshold || 0.85) * 100);
+  el.classList.remove("hidden");
+  el.innerHTML = `
+    <img src="${r.preview_url}" alt="Rejected preview">
+    <div class="reject-body">
+      <strong>🛡️ Filtered Out (${pct}% &lt; ${gate}% Minimum Match)</strong>
+      <div class="meta-line">Top guess: ${escapeHtml(r.species || "None")} (${pct}%). Not added to Feed or Life List. Hold a clear bird photo ~22 cm away in bright light and snap again!</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-subtle" onclick="promoteRejected()" data-tooltip="Manually override the 85% filter and save this bench photo">Save Anyway (Manual ID)</button>
+        <button class="btn btn-danger" onclick="state.lastRejected=null;renderRejectBanner()" data-tooltip="Discard this rejected preview">Dismiss</button>
+      </div>
+    </div>`;
+}
+
+function renderFeed(sightings) {
+  const query = (document.getElementById("search-input").value || "").toLowerCase().trim();
+  const speciesList = [...new Set(sightings.map((s) => s.user_corrected_species || s.verified_species))];
+
+  const pillsEl = document.getElementById("filter-pills");
+  const pills = [
+    { id: "all", label: `All (${sightings.length})`, tip: "Show all verified bird sightings" },
+    { id: "fav", label: `♥ Favorites (${sightings.filter((s) => s.favorite).length})`, tip: "Show only sightings you starred as favorites" },
+    ...speciesList.slice(0, 5).map((sp) => ({ id: "sp:" + sp, label: sp, tip: `Filter sightings to ${sp}` }))
+  ];
+  pillsEl.innerHTML = pills
+    .map(
+      (p) =>
+        `<button class="pill ${state.filter === p.id ? "active" : ""}" data-tooltip="${escapeHtml(p.tip)}" onclick="state.filter='${escapeJs(p.id)}';renderAll()">${escapeHtml(p.label)}</button>`
+    )
+    .join("");
+
+  const filtered = sightings.filter((s) => {
+    const name = s.user_corrected_species || s.verified_species || "";
+    if (state.filter === "fav" && !s.favorite) return false;
+    if (state.filter.startsWith("sp:") && name !== state.filter.slice(3)) return false;
+    if (query) {
+      const hay = `${name} ${s.field_note || ""} ${s.user_notes || ""} ${s.behavior || ""}`.toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
+
+  const grid = document.getElementById("feed-grid");
+  if (!filtered.length) {
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">
+      <h3 style="font-family:Georgia,serif;margin:0 0 8px">No verified bird sightings yet</h3>
+      <p style="color:var(--ink-soft);max-width:460px;margin:0 auto 18px">
+        Only clear matches ≥ ${Math.round((state.status?.min_confidence ?? 0.85) * 100)}% appear here.
+        Hold a bright bird photo ~22 cm in front of your ESP32-S3 lens and click <b>Snap USB Photo</b>!
+      </p>
+      <button class="btn btn-primary" onclick="triggerUsbSnap()" data-tooltip="Pull a live photo straight from your plugged-in ESP32-S3 camera">📷 Snap Live USB Photo</button>
+    </div>`;
+    return;
+  }
+
+  grid.innerHTML = filtered
+    .map((s) => {
+      const name = s.user_corrected_species || s.verified_species || "Unknown";
+      const pct = Math.round((s.classifier_confidence || 0) * 100);
+      const dt = new Date(s.timestamp * 1000).toLocaleString([], {
+        month: "short", day: "numeric", hour: "numeric", minute: "2-digit"
+      });
+      return `<article class="bird-card">
+        <div class="photo-wrap" onclick="openLightbox('${escapeJs(s.id)}')" data-tooltip="Open full-resolution photo, Top-3 AI scores, and edit tools">
+          <img src="${s.image_path}" alt="${escapeHtml(name)}" loading="lazy">
+          <div class="photo-badges">
+            <span class="conf-pill">${pct}% match</span>
+            <div style="display:flex;gap:6px;align-items:center">
+              ${s.is_sample ? `<span class="sample-tag">DEMO</span>` : ""}
+              <button class="fav-btn ${s.favorite ? "is-fav" : ""}" data-tooltip="${s.favorite ? "Remove from Favorites" : "Save to Favorites"}" onclick="event.stopPropagation();toggleFavorite('${escapeJs(s.id)}', ${s.favorite ? "false" : "true"})" aria-label="Favorite sighting">
+                ${s.favorite ? "♥" : "♡"}
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="card-body">
+          <h3 class="species-name">${escapeHtml(name)}</h3>
+          <div class="meta-line">${dt} ${s.distance_mm ? `• ${s.distance_mm} mm` : ""}</div>
+          <p class="field-note">${escapeHtml(s.user_notes || s.field_note || s.behavior || "")}</p>
+          <div class="card-footer">
+            <span style="color:var(--ink-soft)">${s.is_sample ? "Sample tour card" : escapeHtml(s.trigger_reason)}</span>
+            <button class="text-link" onclick="openLightbox('${escapeJs(s.id)}')" data-tooltip="Inspect Top-3 AI predictions, correct species ID, or add notes">Details &amp; Edit →</button>
+          </div>
+        </div>
+      </article>`;
+    })
+    .join("");
+}
+
+function renderLifeListAndTrackers(sightings, lifelist) {
+  const uniqueCount = lifelist.length;
+  const target = uniqueCount < 10 ? 10 : uniqueCount < 25 ? 25 : 50;
+  const rank =
+    uniqueCount === 0 ? "Sanctuary Ready"
+    : uniqueCount < 3 ? "Backyard Spotter"
+    : uniqueCount < 10 ? "Field Naturalist"
+    : "Master Ornithologist";
+
+  document.getElementById("milestone-rank").textContent = rank;
+  document.getElementById("milestone-count").textContent = `${uniqueCount} / ${target} species`;
+  document.getElementById("milestone-fill").style.width = `${Math.min(100, Math.round((uniqueCount / target) * 100))}%`;
+
+  const hasCardinal = lifelist.some((x) => x.species.toLowerCase().includes("cardinal"));
+  const hasHighConf = sightings.some((s) => (s.classifier_confidence || 0) >= 0.92);
+  const hasEarly = sightings.some((s) => new Date(s.timestamp * 1000).getHours() < 9);
+  const hasFav = sightings.some((s) => s.favorite);
+
+  const badges = [
+    { icon: "🌱", title: "First Visitor", desc: "Log 1 verified bird", ok: sightings.length >= 1 },
+    { icon: "🦜", title: "3-Species Flock", desc: "3 unique species", ok: uniqueCount >= 3 },
+    { icon: "❤️", title: "Cardinal Club", desc: "Spot a Cardinal", ok: hasCardinal },
+    { icon: "🎯", title: "Sharp Focus", desc: "≥ 92% AI match", ok: hasHighConf },
+    { icon: "🌅", title: "Dawn Chorus", desc: "Morning visitor", ok: hasEarly },
+    { icon: "⭐", title: "Curator", desc: "Favorite a sighting", ok: hasFav }
+  ];
+  document.getElementById("achievements-grid").innerHTML = badges
+    .map(
+      (b) => `<div class="ach-badge ${b.ok ? "unlocked" : ""}" data-tooltip="${b.ok ? "Unlocked: " : "Locked: "}${escapeHtml(b.desc)}">
+        <span class="ach-icon">${b.icon}</span>
+        <span class="ach-title">${b.title}</span>
+        <span class="ach-desc">${b.desc}</span>
+      </div>`
+    )
+    .join("");
+
+  const hours = state.showcaseActive
+    ? [0, 0, 0, 0, 0, 1, 3, 6, 5, 4, 2, 2, 1, 2, 3, 5, 4, 2, 1, 0, 0, 0, 0, 0]
+    : state.analytics?.hourly_histogram || new Array(24).fill(0);
+  const maxH = Math.max(1, ...hours);
+  document.getElementById("hour-chart").innerHTML = hours
+    .map((cnt, hr) => {
+      const hPct = cnt ? Math.max(12, Math.round((cnt / maxH) * 100)) : 5;
+      const label = `${hr === 0 ? 12 : hr > 12 ? hr - 12 : hr}${hr < 12 ? " AM" : " PM"}: ${cnt} visit${cnt === 1 ? "" : "s"}`;
+      return `<div class="hour-bar-col" data-tooltip="${label}">
+        <div class="hour-bar ${cnt === 0 ? "zero" : ""}" style="height:${hPct}%"></div>
+      </div>`;
+    })
+    .join("");
+
+  const lg = document.getElementById("life-grid");
+  if (!lifelist.length) {
+    lg.innerHTML = `<div class="empty-state" style="grid-column:1/-1">Your discovered species will appear here as verified birds visit.</div>`;
+    return;
+  }
+  lg.innerHTML = lifelist
+    .map((x) => {
+      const first = new Date(x.first_seen * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
+      const bestPct = Math.round((x.best_confidence || 0) * 100);
+      return `<div class="life-card">
+        <img src="${x.best_image || "/static/samples/cardinal.jpg"}" alt="${escapeHtml(x.species)}">
+        <div>
+          <div style="font-family:Georgia,serif;font-weight:700;font-size:16px">${escapeHtml(x.species)}</div>
+          <div class="meta-line">${x.visits} visit${x.visits === 1 ? "" : "s"} • Peak ${bestPct}% • First seen ${first}</div>
+        </div>
+      </div>`;
+    })
+    .join("");
+}
+
+function renderTelemetry(st, confPct) {
+  const rows = [
+    ["Connection", st.online ? "Online" : "USB Bench / Deep Sleep"],
+    ["Battery", st.battery_mv ? `${st.battery_pct}% (${st.battery_mv} mV)` : "USB-C Powered"],
+    ["Wi-Fi Signal", st.rssi ? `${st.rssi} dBm` : "No u.FL Antenna / USB Mode"],
+    ["Firmware", `v${st.fw_version || "1.0.0"}`],
+    ["Active AI Match Gate", `≥ ${confPct}%`],
+    ["Frames Auto-Filtered", `${st.rejected_count || 0}`],
+    ["Last Contact", st.last_seen ? new Date(st.last_seen * 1000).toLocaleString() : "Never"]
+  ];
+  document.getElementById("telemetry-rows").innerHTML = rows
+    .map(([k, v]) => `<div class="kv-row"><span>${k}</span><strong>${escapeHtml(v)}</strong></div>`)
+    .join("");
+}
+
+// ============================================================================
+// 6. LIGHTBOX & ACTIONS
+// ============================================================================
+function openLightbox(id) {
+  const s = getEffectiveSightings().find((x) => x.id === id);
+  if (!s) return;
+  const name = s.user_corrected_species || s.verified_species || "Unknown";
+  let top3 = [];
+  try { top3 = JSON.parse(s.top3_json || "[]"); } catch {}
+
+  const barsHtml = top3.length
+    ? top3
+        .map((c) => {
+          const p = Math.round((c.confidence || 0) * 100);
+          return `<div class="conf-bar-row">
+            <div style="display:flex;justify-content:space-between"><span>${escapeHtml(c.species)}</span><strong>${p}%</strong></div>
+            <div class="conf-bar-track"><div class="conf-bar-fill" style="width:${p}%"></div></div>
+          </div>`;
+        })
+        .join("")
+    : "";
+
+  document.getElementById("lightbox-content").innerHTML = `
+    <img class="modal-img" src="${s.image_path}" alt="${escapeHtml(name)}">
+    <div class="modal-pad">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+        <h2 id="lb-title" style="font-family:Georgia,serif;margin:0">${escapeHtml(name)}</h2>
+        <button class="btn btn-subtle" onclick="closeLightbox()" data-tooltip="Close details view">✕ Close</button>
+      </div>
+      <div class="meta-line">${new Date(s.timestamp * 1000).toLocaleString()} • ${s.distance_mm || 220} mm focal zone</div>
+      <p style="margin:10px 0">${escapeHtml(s.field_note || "")}</p>
+      ${s.plumage_notes ? `<p style="font-size:13px;color:var(--ink-soft)"><b>Plumage:</b> ${escapeHtml(s.plumage_notes)}</p>` : ""}
+      ${barsHtml ? `<div style="margin:14px 0"><strong style="font-size:12px;text-transform:uppercase;color:var(--ink-soft)">Top-3 AI Match Scores</strong>${barsHtml}</div>` : ""}
+      ${
+        s.is_sample
+          ? `<p class="meta-line">Sample preview card — stays visible until your first real bird photo is captured.</p>`
+          : `
+        <div class="form-group">
+          <label for="lb-species">Correct Species Name</label>
+          <input id="lb-species" type="text" value="${escapeHtml(name)}">
+        </div>
+        <div class="form-group">
+          <label for="lb-notes">Personal Field Journal Note</label>
+          <input id="lb-notes" type="text" value="${escapeHtml(s.user_notes || "")}" placeholder="e.g., Arrived right after refilling sunflower seeds">
+        </div>
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-primary" onclick="saveSightingEdit('${escapeJs(s.id)}')" data-tooltip="Save species correction and personal note">Save Changes</button>
+            <a class="btn btn-subtle" href="${s.image_path}" download="${escapeHtml(name)}.jpg" data-tooltip="Download full-resolution JPEG photo">Download</a>
+          </div>
+          <button class="btn btn-danger" onclick="deleteSighting('${escapeJs(s.id)}')" data-tooltip="Permanently remove this sighting">Delete</button>
+        </div>`
+      }
+    </div>`;
+  document.getElementById("lightbox").classList.remove("hidden");
+}
+
+function closeLightbox() {
+  document.getElementById("lightbox").classList.add("hidden");
+}
+
+async function triggerUsbSnap() {
+  document.getElementById("hdr-status").textContent = "Capturing live photo from ESP32-S3 over USB-C...";
+  try {
+    const res = await fetch("/api/v1/usb-snap", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) {
+      alert("USB Snap Error: " + (data.detail || JSON.stringify(data)));
+    } else if (!data.accepted) {
+      state.lastRejected = data;
+      showTab("feed");
+    } else {
+      // Actual verified photo captured -> clear samples!
+      state.lastRejected = null;
+      autoClearSamplesOnRealCapture();
+      showTab("feed");
+    }
+  } catch (e) {
+    alert("USB Snap failed: " + e);
+  }
+  refreshAll();
+}
+
+async function promoteRejected() {
+  const r = state.lastRejected;
+  if (!r) return;
+  const label = prompt("Enter species name to save this bench photo:", r.species || "Test Bird");
+  if (!label || !label.trim()) return;
+  await fetch("/api/v1/sightings/promote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      sighting_id: r.sighting_id,
+      species: label.trim(),
+      confidence: r.confidence || 0
+    })
+  });
+  state.lastRejected = null;
+  autoClearSamplesOnRealCapture();
+  refreshAll();
+}
+
+async function toggleFavorite(id, fav) {
+  if (id.startsWith("sample-")) {
+    const item = SAMPLE_SIGHTINGS.find((x) => x.id === id);
+    if (item) item.favorite = fav ? 1 : 0;
+    renderAll();
+    return;
+  }
+  await fetch(`/api/v1/sightings/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ favorite: fav })
+  });
+  refreshAll();
+}
+
+async function saveSightingEdit(id) {
+  const species = document.getElementById("lb-species").value.trim();
+  const user_notes = document.getElementById("lb-notes").value.trim();
+  await fetch(`/api/v1/sightings/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ species, user_notes })
+  });
+  closeLightbox();
+  refreshAll();
+}
+
+async function deleteSighting(id) {
+  if (!confirm("Delete this sighting permanently?")) return;
+  await fetch(`/api/v1/sightings/${id}`, { method: "DELETE" });
+  closeLightbox();
+  refreshAll();
+}
+
+async function saveSettings() {
+  const min_confidence = parseInt(document.getElementById("set-min-conf").value, 10) / 100.0;
+  const country_iso3 = document.getElementById("set-country").value.trim().toUpperCase();
+  const admin1_region = document.getElementById("set-region").value.trim().toUpperCase();
+  const cooldown_sec = parseInt(document.getElementById("set-cooldown").value, 10) || 30;
+  await fetch(`/api/v1/feeder/settings/${DEVICE_ID}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ min_confidence, country_iso3, admin1_region, cooldown_sec })
+  });
+  alert(`Settings saved! Auto-accept gate is now ≥ ${Math.round(min_confidence * 100)}%.`);
+  refreshAll();
+}
+
+async function queueRemoteSnap() {
+  await fetch(`/api/v1/feeder/check/${DEVICE_ID}`, { method: "POST" });
+  alert("Remote Wi-Fi snapshot queued for the feeder's next wake.");
+  refreshAll();
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+function escapeJs(str) {
+  return String(str ?? "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+}
+
+// ============================================================================
+// 7. HIDDEN LAZY-LOADED 3D ASSEMBLY STAGE (ZERO STARTUP COST!)
+//    Loads Three.js & builds the 3D scene ONLY when the user clicks the bird icon!
+// ============================================================================
+let cadViewerInstance = null;
+let cadLoading = false;
+
+async function openHidden3DShowcase() {
+  closeTourOnly();
+  const stage = document.getElementById("cad-stage");
+  stage.setAttribute("aria-hidden", "false");
+  document.body.classList.add("cad-open");
+
+  if (!cadViewerInstance && !cadLoading) {
+    cadLoading = true;
+    const card = document.getElementById("cad-annotation-card");
+    if (card) card.innerHTML = `<div class="cad-anno-empty">Initializing 3D WebGL CAD Assembly...</div>`;
+    try {
+      const mod = await import("/static/cad_viewer.js");
+      cadViewerInstance = new mod.AvianLens3DViewer(stage);
+      cadViewerInstance.selectPart(null);
+      cadViewerInstance.start();
+    } catch (err) {
+      if (card) card.innerHTML = `<div class="cad-anno-empty">3D Viewer Error: ${escapeHtml(String(err))}</div>`;
+    } finally {
+      cadLoading = false;
+    }
+  } else if (cadViewerInstance) {
+    cadViewerInstance.start();
+  }
+}
+
+function closeHidden3DShowcase() {
+  document.body.classList.remove("cad-open");
+  document.getElementById("cad-stage").setAttribute("aria-hidden", "true");
+  if (cadViewerInstance) cadViewerInstance.pause();
+}
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (document.body.classList.contains("cad-open")) {
+      closeHidden3DShowcase();
+      return;
+    }
+    closeLightbox();
+    if (state.tourOpen) closeTourOnly();
+  }
+});
+
+applyTheme();
+initTooltips();
+refreshAll(true);
+setInterval(() => refreshAll(false), 6000);
+setInterval(applyTheme, 300000); // Re-evaluate time-based Auto Night Mode every 5 min

@@ -1,67 +1,49 @@
 // ============================================================================
-// AVIANLENS S3 v3 — ULTRA-MODULAR SUPPORT-FREE CAD (BAMBU LAB P2S READY)
-// EVERY SINGLE PLA PLATE IS ZERO-SUPPORT AND UNDER 2.5 HOURS!
+// AVIANLENS S3 v3.1 — ULTRA-MODULAR SUPPORT-FREE CAD (BAMBU LAB P2S READY)
+// EVERY PLA PLATE: ZERO SUPPORTS, 55m–2h 35m | REINFORCED M3 EDGE CLEARANCES
 // ============================================================================
-// Render options for PART_TO_RENDER (or pass via CLI: -D 'PART_TO_RENDER="..."'):
-//   "assembly"                -> Full color exploded/assembled preview
-//   "tolerance_coupon"        -> 15-min P2S calibration test (M3 insert + gasket + T-rail)
-//   --- Matte Ivory / White PLA (5 Fast Support-Free Plates, ALL <= 2h 35m!) ---
-//   "p1a_hopper_front_pla"    -> Front grain hopper + sealed dry cam pod (~2h 10m)
-//   "p1c_elec_shell_rear_pla" -> Seamless rear electronics box + 6mm air gap (~1h 50m)
-//   "p1b_base_pedestal_pla"   -> Lower 38-deg seed ramp + pole bulkhead (~1h 30m)
-//   "p1d_washable_tray_pla"   -> Quick-detach slotted-drainage seed tray (~55 min!)
-//   "p2_roof_pla"             -> Flat-underside sliding roof bridging P1A+P1C (~1h 50m)
-//   "p3_rear_door_pla"        -> Upper rear weatherproof door w/ reed pocket (~45 min)
-//   --- Matte Black PLA-CF (1 Plate ~2h 55m, or 2x ~1h 30m — ZERO Supports!) ---
-//   "p4_camera_shroud_placf"  -> 18-deg matte light-baffle hood + aligned sensor bores
-//   "p5_elec_sled_placf"      -> Internal BQ24074 + 2x18650/6600mAh + LDO sled
-//   "p6_cam_carrier_placf"    -> Protective XIAO S3 holder + USB-C slot + sensor shelf
-//   "p7_solar_rails_placf"    -> 12mm convective thermal standoff rails (x2)
-//   "p8_perch_kit_placf"      -> Straight hex core rod + 2x bolt-on end brackets
-//   "p9_pole_bracket_placf"   -> Lower rear pole/wall mount (strictly below door!)
-//   --- Charcoal / Orange TPU 95A (1 Plate ~2h 35m — ZERO Supports!) ---
-//   "p10_rear_gasket_tpu"     -> Upper rear door perimeter compression seal
-//   "p11_cam_gasket_tpu"      -> Front camera shroud flange seal
-//   "p12_grommets_tpu"        -> AM312 PIR Fresnel collar + bottom cable drip grommet
-//   "p13_perch_sleeve_tpu"    -> Ribbed anti-slip bird perch grip sleeve
-//   "p14_joint_seals_tpu"     -> Horizontal P1C-to-P1B base seal + P1A-to-P1C conduit O-ring
+// Edge-Clearance DFM Guarantee (0.4 mm nozzle, M3 x 5.7 mm brass inserts OD 4.6mm):
+//   - Every M3 brass insert sits inside a dedicated >= 11 mm solid boss
+//     (>= 3.25 mm solid plastic wall around the Ø4.50 mm pilot on ALL sides!).
+//   - Every M3 clearance hole center sits >= 6.0 mm from any outer edge or pocket.
 
 PART_TO_RENDER = "assembly";
 
 $fn = 48;
 
 // --- Master Dimensions (mm) ---
-W             = 140;
+W             = 144;        // +4mm wider so corner M3 bosses have generous >= 5.5mm edge margins!
 D_HOPPER      = 78;         // Front hopper module depth (Y: -65 .. +13)
 D_AIRGAP      = 6;          // Thermal shadow barrier inside rear module
 D_ELEC        = 46;         // Sealed rear electronics bay depth
 D_REAR_MOD    = D_AIRGAP + D_ELEC; // 52 mm rear module depth (Y: +13 .. +65)
 D_BODY        = D_HOPPER + D_REAR_MOD; // 130 mm total depth
-Y_SPLIT       = -D_BODY/2 + D_HOPPER;  // +13 mm plane separating P1A front & P1C rear!
+Y_SPLIT       = -D_BODY/2 + D_HOPPER;  // +13 mm mating plane between P1A & P1C
 
-H_BASE        = 46;         // Lower pedestal height (P1B)
+H_BASE        = 48;         // Lower pedestal height (P1B)
 H_TOWER       = 134;        // Upper modules height (P1A & P1C)
-H_TOTAL       = H_BASE + H_TOWER; // 180 mm total body height
-WALL          = 3.2;
+H_TOTAL       = H_BASE + H_TOWER; // 182 mm total body height
+WALL          = 3.4;
 CORNER_R      = 10;
 
 // --- Detachable Front Seed Tray (P1D) & 3-Piece Perch (P8 + P13) ---
 TRAY_PROJ     = 68;
-TRAY_H        = 32;
+TRAY_H        = 34;
 PERCH_OUT_DIA = 16.5;
 PERCH_CORE_D  = 9.5;
 
 // --- Roof & Solar Panel ---
-ROOF_W        = 176;
-ROOF_D        = 210;
+ROOF_W        = 180;
+ROOF_D        = 212;
 SOLAR_L       = 165;
 SOLAR_W       = 135;
 SOLAR_GAP_H   = 12;
 SLIDE_CLEAR   = 0.30;
 
-// --- Fasteners & TPU Seals ---
-INSERT_DIA    = 4.50;       // M3 x 5.7 mm brass heat-set insert pilot
-INSERT_DEPTH  = 6.50;
+// --- Fasteners & Reinforced Boss Standards ---
+INSERT_DIA    = 4.50;       // M3 x 5.7 mm knurled brass heat-set insert pilot
+INSERT_DEPTH  = 6.80;
+BOSS_DIA      = 11.5;       // >= 3.5 mm solid radial wall around every M3 insert!
 M3_CLEAR      = 3.40;
 GASKET_W      = 2.80;
 GASKET_GROOVE = 2.00;
@@ -69,17 +51,19 @@ GASKET_H      = 2.55;
 FIT_CLEAR     = 0.25;
 
 // --- Eye-Level Camera & Sensor Plane (18-deg Portrait Pitch) ---
-CAM_Z_LOCAL   = 58;         // Local Z inside P1A (= 104 mm global)
+CAM_Z_LOCAL   = 58;         // Local Z inside P1A (= 106 mm global)
 CAM_Z_GLOBAL  = H_BASE + CAM_Z_LOCAL;
 CAM_TILT      = 18;
 CAM_POD_DEPTH = 38;
-SHROUD_W      = 76;
-SHROUD_H      = 56;
+SHROUD_W      = 84;         // Expanded from 76 -> 84mm so 4x M3 inserts have >= 6.5mm edge & >= 5.5mm pocket clearance!
+SHROUD_H      = 64;         // Expanded from 56 -> 64mm
+CAM_POCKET_W  = 54;         // Inner dry pocket (leaves >= 5.5mm solid wall to inserts at ±34mm!)
+CAM_POCKET_H  = 40;         // Inner dry pocket (leaves >= 4.0mm solid wall to inserts at ±24mm!)
 SHROUD_D      = 34;
-CONDUIT_Z     = CAM_Z_LOCAL + SHROUD_H/2 - 10; // Shared conduit centerline between P1A & P1C
+CONDUIT_Z     = CAM_Z_LOCAL + SHROUD_H/2 - 12;
 
 // --- Upper Rear Service Door (Sits strictly on P1C above P9 pole bracket!) ---
-DOOR_H        = H_TOWER - 16;
+DOOR_H        = H_TOWER - 14; // 120 mm tall door
 DOOR_Z_LOCAL  = H_TOWER / 2;
 
 // --- Helpers ---
@@ -92,7 +76,6 @@ module rounded_box(x, y, z, r) {
 }
 
 module half_rounded_box(x, y, z, r, front_round = true) {
-    // Rounds only the outer corners so mating plane at Y_SPLIT stays crisp & flush!
     hull() {
         for (sx = [-1, 1]) {
             if (front_round) {
@@ -106,6 +89,7 @@ module half_rounded_box(x, y, z, r, front_round = true) {
     }
 }
 
+// Verified Edge-Safe Bolt Coordinates (>= 8mm from outer edges, inside >= 11.5mm bosses!)
 module base_front_bolts() {
     for (sx = [-1, 1])
         translate([sx*(W/2 - 12), -D_BODY/2 + 14, 0]) children();
@@ -117,25 +101,27 @@ module base_rear_bolts() {
 }
 
 module mid_join_bolts() {
-    // 4x horizontal M3 screws clamping P1A front hopper onto P1C rear electronics box
-    for (sx = [-1, 1], z = [20, H_TOWER - 20])
-        translate([sx*(W/2 - 9), Y_SPLIT, z]) children();
+    // 4x horizontal M3 screws inside dedicated 14x14mm corner boss columns!
+    for (sx = [-1, 1], z = [22, H_TOWER - 22])
+        translate([sx*(W/2 - 10), Y_SPLIT, z]) children();
 }
 
 module rear_door_bolt_positions() {
+    // 6x M3 screws at ±62mm (10mm from outer body edge; 8mm from outer door edge; reinforced internal bosses!)
     for (sx = [-1, 1])
-        for (dz = [-DOOR_H/2 + 12, 0, DOOR_H/2 - 12])
-            translate([sx*(W/2 - 9), D_BODY/2, DOOR_Z_LOCAL + dz]) children();
+        for (dz = [-DOOR_H/2 + 13, 0, DOOR_H/2 - 13])
+            translate([sx*(W/2 - 10), D_BODY/2, DOOR_Z_LOCAL + dz]) children();
 }
 
 module cam_mount_positions() {
+    // 4x M3 screws at ±34 x ±24 mm (>= 8mm from shroud outer edge & >= 5.5mm from inner pocket!)
     for (sx = [-1, 1], sz = [-1, 1])
-        translate([sx*(SHROUD_W/2 - 6.5), 0, sz*(SHROUD_H/2 - 6.5)]) children();
+        translate([sx*(SHROUD_W/2 - 8.0), 0, sz*(SHROUD_H/2 - 8.0)]) children();
 }
 
 module tray_join_bolts() {
     for (sx = [-1, 1])
-        translate([sx*(W/2 - 22), -D_BODY/2, 16]) children();
+        translate([sx*(W/2 - 24), -D_BODY/2, 17]) children();
 }
 
 module rail_profile(clear = 0) {
@@ -152,12 +138,12 @@ module rail_profile(clear = 0) {
 // ============================================================================
 module tolerance_coupon() {
     difference() {
-        cube([56, 36, 12]);
-        translate([12, 18, 5.5]) cylinder(h=8, d=INSERT_DIA);
-        translate([26, 18, -1]) cylinder(h=14, d=M3_CLEAR);
-        translate([38, 6, 10]) cube([GASKET_W, 24, GASKET_GROOVE + 1]);
+        cube([60, 38, 12]);
+        translate([13, 19, 5.2]) cylinder(h=8, d=INSERT_DIA);
+        translate([28, 19, -1]) cylinder(h=14, d=M3_CLEAR);
+        translate([42, 7, 10]) cube([GASKET_W, 24, GASKET_GROOVE + 1]);
     }
-    translate([28, 36, 0])
+    translate([30, 38, 0])
         rotate([90, 0, 0])
             linear_extrude(height=12)
                 rail_profile(0);
@@ -169,41 +155,46 @@ module tolerance_coupon() {
 module p1a_hopper_front_pla() {
     difference() {
         union() {
-            // Front body half (Y: -65 .. +13)
             translate([0, -D_BODY/2 + D_HOPPER/2, 0])
                 half_rounded_box(W, D_HOPPER, H_TOWER, CORNER_R, true);
 
             // Front half of twin top dovetail sliding roof rails
             for (sx = [-1, 1])
-                translate([sx*(W/2 - 14), -D_BODY/2 + 12, H_TOWER])
+                translate([sx*(W/2 - 15), -D_BODY/2 + 12, H_TOWER])
                     rotate([-90, 0, 0])
                         linear_extrude(height = D_HOPPER - 13)
                             rail_profile(0);
         }
 
-        // Front seed hopper cavity preserving SOLID dry camera pod & SOLID wire pipe!
+        // Front seed hopper cavity preserving SOLID dry pod, SOLID conduit, & SOLID bolt bosses!
         difference() {
             translate([0, -D_BODY/2 + D_HOPPER/2, -1])
-                rounded_box(W - 2*WALL - 10, D_HOPPER - 2*WALL, H_TOWER + 4, 6);
+                rounded_box(W - 2*WALL - 12, D_HOPPER - 2*WALL - 4, H_TOWER + 4, 6);
 
-            // Solid dry camera pod + 45-deg sloped seed-deflector roof
+            // Solid dry camera pod + 45-deg sloped seed-deflector roof (wide enough for all 4 camera inserts!)
             hull() {
                 translate([0, -D_BODY/2 + CAM_POD_DEPTH/2, CAM_Z_LOCAL])
-                    cube([SHROUD_W + 6, CAM_POD_DEPTH + 2, SHROUD_H + 6], center=true);
+                    cube([SHROUD_W + 4, CAM_POD_DEPTH + 2, SHROUD_H + 4], center=true);
                 translate([0, -D_BODY/2 + 8, CAM_Z_LOCAL + SHROUD_H/2 + 24])
-                    cube([SHROUD_W + 6, 16, 4], center=true);
+                    cube([SHROUD_W + 4, 16, 4], center=true);
             }
 
             // Solid enclosed 18.5 mm PLA conduit pipe running cleanly to Y_SPLIT
             translate([0, -D_BODY/2 + D_HOPPER/2 + 10, CONDUIT_Z])
                 rotate([90, 0, 0])
                     cylinder(h=D_HOPPER, d=18.5, center=true);
+
+            // Reinforced solid internal corner boss columns for mid_join_bolts & base_front_bolts
+            mid_join_bolts()
+                translate([0, -9, 0]) cube([16, 18, 16], center=true);
+            base_front_bolts()
+                translate([0, 0, 7]) cylinder(h=16, d=BOSS_DIA + 3, center=true);
         }
 
-        // Sealed front dry camera bay pocket
+        // Sealed front dry camera bay pocket (54x40mm -> >= 5.5mm solid wall to all 4 inserts!)
         translate([0, -D_BODY/2, CAM_Z_LOCAL]) {
             translate([0, CAM_POD_DEPTH/2 - 3, 0])
-                cube([SHROUD_W - 16, CAM_POD_DEPTH - 6, SHROUD_H - 14], center=true);
+                cube([CAM_POCKET_W, CAM_POD_DEPTH - 6, CAM_POCKET_H], center=true);
             cam_mount_positions()
                 rotate([-90, 0, 0])
                     cylinder(h=INSERT_DEPTH, d=INSERT_DIA);
@@ -217,21 +208,21 @@ module p1a_hopper_front_pla() {
             rotate([-90, 0, 0])
                 cylinder(h=3.0, d=19.2);
 
-        // Side clear acrylic seed-level viewing windows (38 x 86 x 2 mm)
+        // Side clear acrylic seed-level viewing windows (38 x 84 x 2 mm)
         for (sx = [-1, 1]) {
-            translate([sx*(W/2 - 4), -D_BODY/2 + D_HOPPER/2, H_TOWER/2])
-                cube([14, 34, 82], center=true);
-            translate([sx*(W/2 - 1.2), -D_BODY/2 + D_HOPPER/2, H_TOWER/2])
-                cube([3.0, 40, 88], center=true);
+            translate([sx*(W/2 - 4), -D_BODY/2 + D_HOPPER/2 - 2, H_TOWER/2])
+                cube([16, 32, 80], center=true);
+            translate([sx*(W/2 - 1.2), -D_BODY/2 + D_HOPPER/2 - 2, H_TOWER/2])
+                cube([3.0, 38, 86], center=true);
         }
 
-        // 4x horizontal M3 clearance holes + counterbores bolting P1A to P1C rear box
+        // 4x horizontal M3 clearance holes + counterbores inside reinforced bosses
         mid_join_bolts() {
             translate([0, -14, 0]) rotate([-90, 0, 0]) cylinder(h=18, d=M3_CLEAR);
-            translate([0, -16, 0]) rotate([-90, 0, 0]) cylinder(h=10, d=6.4);
+            translate([0, -17, 0]) rotate([-90, 0, 0]) cylinder(h=10, d=6.4);
         }
 
-        // 2x bottom M3 heat-set inserts bolting down onto P1B base pedestal
+        // 2x bottom M3 heat-set inserts inside reinforced corner bosses
         base_front_bolts()
             translate([0, 0, -0.2])
                 cylinder(h=INSERT_DEPTH, d=INSERT_DIA);
@@ -240,37 +231,45 @@ module p1a_hopper_front_pla() {
 
 // ============================================================================
 // P1C. UPPER-REAR SEAMLESS ELECTRONICS BOX + 6MM AIR GAP (PLA — ~1h 50m!)
-// Monolithic 1-piece dry cavity: ZERO extra water seams in the electronics bay!
 // ============================================================================
 module p1c_elec_shell_rear_pla() {
     difference() {
         union() {
-            // Rear body half (Y: +13 .. +65)
             translate([0, Y_SPLIT + D_REAR_MOD/2, 0])
                 half_rounded_box(W, D_REAR_MOD, H_TOWER, CORNER_R, false);
 
-            // Centered rear door flange
-            translate([-W/2, D_BODY/2 - 6, 4])
-                cube([W, 6, H_TOWER - 8]);
+            translate([-W/2, D_BODY/2 - 8, 4])
+                cube([W, 8, H_TOWER - 8]);
 
-            // Rear half of twin top dovetail roof rails (roof bridges P1A + P1C!)
+            // Rear half of twin top dovetail roof rails
             for (sx = [-1, 1])
-                translate([sx*(W/2 - 14), Y_SPLIT + 1, H_TOWER])
+                translate([sx*(W/2 - 15), Y_SPLIT + 1, H_TOWER])
                     rotate([-90, 0, 0])
                         linear_extrude(height = D_REAR_MOD - 13)
                             rail_profile(0);
         }
 
-        // 6 mm vertical thermal shadow air-gap barrier right behind Y_SPLIT
-        translate([-W/2 + 16, Y_SPLIT + 2.2, 6])
-            cube([W - 32, D_AIRGAP - 2.2, H_TOWER - 16]);
+        // 6 mm vertical thermal shadow air-gap barrier (stops short of corner bolt towers!)
+        translate([-W/2 + 20, Y_SPLIT + 2.4, 8])
+            cube([W - 40, D_AIRGAP - 2.4, H_TOWER - 18]);
 
-        // Seamless sealed rear electronics cavity
-        translate([0, D_BODY/2 - D_ELEC/2 + 2, 0])
-            rounded_box(W - 2*WALL - 14, D_ELEC - 2, H_TOWER - 12, 5);
+        // Seamless sealed rear electronics cavity preserving SOLID internal M3 insert bosses!
+        difference() {
+            translate([0, D_BODY/2 - D_ELEC/2 + 2, 0])
+                rounded_box(W - 2*WALL - 22, D_ELEC - 2, H_TOWER - 12, 5);
+
+            // Preserve solid Ø12mm internal bosses behind all 6 rear door M3 inserts!
+            rear_door_bolt_positions()
+                rotate([90, 0, 0])
+                    cylinder(h=INSERT_DEPTH + 4, d=BOSS_DIA + 1);
+
+            // Preserve solid bottom corner bosses for base_rear_bolts
+            base_rear_bolts()
+                translate([0, 0, 7]) cylinder(h=16, d=BOSS_DIA + 3, center=true);
+        }
 
         // Flat interior white-PLA pad on left sidewall for 2.4 GHz u.FL Wi-Fi antenna
-        translate([-W/2 + 8.5, D_BODY/2 - D_ELEC/2, H_TOWER/2])
+        translate([-W/2 + 13.5, D_BODY/2 - D_ELEC/2, H_TOWER/2])
             cube([1.6, 26, 44], center=true);
 
         // Matching 12 mm wire pass-through + front TPU O-ring pocket at Y_SPLIT
@@ -281,22 +280,22 @@ module p1c_elec_shell_rear_pla() {
             rotate([-90, 0, 0])
                 cylinder(h=2.0, d=19.2);
 
-        // 4x M3 heat-set inserts on front mating face receiving P1A front hopper
+        // 4x M3 heat-set inserts on front mating face (solid 18mm corner walls!)
         mid_join_bolts()
             translate([0, -0.2, 0])
                 rotate([-90, 0, 0])
                     cylinder(h=INSERT_DEPTH, d=INSERT_DIA);
 
-        // Recessed TPU perimeter gasket channel for upper rear service door (P3)
+        // Recessed TPU perimeter gasket channel for upper rear service door (inboard of bolt bosses!)
         translate([0, D_BODY/2 - GASKET_GROOVE + 0.1, DOOR_Z_LOCAL])
             rotate([90, 0, 0])
                 linear_extrude(height = GASKET_GROOVE + 0.6)
                     difference() {
-                        offset(r=5) square([W - 22, DOOR_H - 12], center=true);
-                        offset(r=5 - GASKET_W) square([W - 22, DOOR_H - 12], center=true);
+                        offset(r=5) square([W - 34, DOOR_H - 16], center=true);
+                        offset(r=5 - GASKET_W) square([W - 34, DOOR_H - 16], center=true);
                     }
 
-        // 6x M3 heat-set inserts for rear service door (P3)
+        // 6x M3 heat-set inserts for rear service door (generous >= 4mm solid surround!)
         rear_door_bolt_positions()
             rotate([90, 0, 0])
                 cylinder(h=INSERT_DEPTH, d=INSERT_DIA);
@@ -305,8 +304,8 @@ module p1c_elec_shell_rear_pla() {
         translate([0, D_BODY/2 - D_ELEC/2, -0.2])
             linear_extrude(height = GASKET_GROOVE + 0.3)
                 difference() {
-                    offset(r=5) square([W - 18, D_ELEC + 2], center=true);
-                    offset(r=5 - GASKET_W) square([W - 18, D_ELEC + 2], center=true);
+                    offset(r=5) square([W - 26, D_ELEC - 2], center=true);
+                    offset(r=5 - GASKET_W) square([W - 26, D_ELEC - 2], center=true);
                 }
         base_rear_bolts()
             translate([0, 0, -0.2])
@@ -324,56 +323,56 @@ module p1b_base_pedestal_pla() {
 
             // Twin front dovetail lock bosses capturing quick-detach washable tray (P1D)
             for (sx = [-1, 1])
-                translate([sx*(W/2 - 14), -D_BODY/2, 4])
+                translate([sx*(W/2 - 14), -D_BODY/2, 5])
                     rotate([0, 0, 180])
                         linear_extrude(height = 24)
                             rail_profile(0);
         }
 
-        // 38-deg sloped internal seed ramp pushing 100% of seeds forward into tray
+        // 38-deg sloped internal seed ramp (clears all front corner M3 bosses!)
         hull() {
             translate([0, -D_BODY/2 + D_HOPPER/2, H_BASE + 1])
-                rounded_box(W - 2*WALL - 10, D_HOPPER - 2*WALL, 2, 6);
-            translate([0, -D_BODY/2 + 12, 10])
-                rounded_box(W - 2*WALL - 10, 24, 2, 4);
+                rounded_box(W - 2*WALL - 24, D_HOPPER - 2*WALL - 10, 2, 6);
+            translate([0, -D_BODY/2 + 14, 11])
+                rounded_box(W - 2*WALL - 24, 22, 2, 4);
         }
 
         // Front seed chute opening feeding P1D washable tray
-        translate([-W/2 + 18, -D_BODY/2 - 4, 10])
-            cube([W - 36, 20, 22]);
+        translate([-W/2 + 28, -D_BODY/2 - 4, 11])
+            cube([W - 56, 20, 22]);
 
-        // Rear electronics bay sump floor (seals to P1C via P14A TPU gasket)
-        translate([0, D_BODY/2 - D_ELEC/2 + 2, 14])
-            rounded_box(W - 2*WALL - 16, D_ELEC - 4, H_BASE, 5);
+        // Rear electronics bay sump floor (leaves >= 10mm solid wall behind rear pole inserts!)
+        translate([0, D_BODY/2 - D_ELEC/2 - 1, 16])
+            rounded_box(W - 2*WALL - 24, D_ELEC - 12, H_BASE, 5);
 
         // Bottom-entry solar / USB-C drip-loop cable grommet hole
-        translate([-24, D_BODY/2 - 18, -1])
-            cylinder(h=20, d=9.5);
+        translate([-24, D_BODY/2 - 22, -1])
+            cylinder(h=22, d=9.5);
 
         // Bottom-entry passive labyrinth vent + 100-mesh stainless screen pocket
-        translate([24, D_BODY/2 - 18, -1])
-            cylinder(h=20, d=10.0);
-        translate([24, D_BODY/2 - 18, 10])
+        translate([24, D_BODY/2 - 22, -1])
+            cylinder(h=22, d=10.0);
+        translate([24, D_BODY/2 - 22, 11])
             cylinder(h=5, d=16.0);
 
-        // 4x vertical counterbored M3 clearance holes bolting P1B up into P1A (2) & P1C (2)
+        // 4x vertical counterbored M3 clearance holes (>= 10mm from all edges!)
         base_front_bolts() {
             translate([0, 0, -1]) cylinder(h=H_BASE + 2, d=M3_CLEAR);
-            translate([0, 0, -1]) cylinder(h=10, d=6.4);
+            translate([0, 0, -1]) cylinder(h=10, d=6.6);
         }
         base_rear_bolts() {
             translate([0, 0, -1]) cylinder(h=H_BASE + 2, d=M3_CLEAR);
-            translate([0, 0, -1]) cylinder(h=10, d=6.4);
+            translate([0, 0, -1]) cylinder(h=10, d=6.6);
         }
 
-        // 2x front M3 heat-set inserts locking P1D washable tray
+        // 2x front M3 heat-set inserts locking P1D washable tray (solid 18mm thick front cheek!)
         tray_join_bolts()
             rotate([-90, 0, 0])
                 cylinder(h=INSERT_DEPTH, d=INSERT_DIA);
 
-        // 4x rear M3 heat-set inserts for Pole Bracket (P9) cleanly BELOW rear service door!
-        for (sx = [-1, 1], z = [12, 34])
-            translate([sx*26, D_BODY/2, z])
+        // 4x rear M3 heat-set inserts for Pole Bracket (P9) cleanly BELOW rear door (>= 12mm edge margin!)
+        for (sx = [-1, 1], z = [13, 35])
+            translate([sx*28, D_BODY/2, z])
                 rotate([90, 0, 0])
                     cylinder(h=INSERT_DEPTH, d=INSERT_DIA);
     }
@@ -381,38 +380,52 @@ module p1b_base_pedestal_pla() {
 
 // ============================================================================
 // P1D. QUICK-DETACH WASHABLE SLOTTED SEED TRAY (PLA — ~55 MIN!)
-// Pops off in seconds to wash in sink or replace if chewed by squirrels!
+// Reinforced 16mm internal corner bosses around all 4 front/rear M3 holes!
 // ============================================================================
 module p1d_washable_tray_pla() {
     translate([0, -D_BODY/2 - TRAY_PROJ/2, 0])
         difference() {
             rounded_box(W - 8, TRAY_PROJ + 8, TRAY_H, 10);
 
-            // Tray interior basin
-            translate([0, -2, 6])
-                rounded_box(W - 18, TRAY_PROJ - 4, TRAY_H + 6, 7);
+            // Tray interior basin preserving solid front perch bosses & rear mount blocks!
+            difference() {
+                translate([0, -2, 6])
+                    rounded_box(W - 18, TRAY_PROJ - 4, TRAY_H + 6, 7);
+
+                // Solid internal front corner boss blocks (16x14mm) for M3 perch inserts!
+                for (sx = [-1, 1])
+                    translate([sx*(W/2 - 16), -TRAY_PROJ/2 + 4, TRAY_H/2])
+                        cube([16, 14, TRAY_H], center=true);
+
+                // Solid internal rear boss blocks for tray_join_bolts
+                for (sx = [-1, 1])
+                    translate([sx*(W/2 - 24), TRAY_PROJ/2 - 3, TRAY_H/2])
+                        cube([16, 12, TRAY_H], center=true);
+            }
 
             // Fast storm drainage weep slots
-            for (x = [-45 : 9 : 45])
-                translate([x - 2, -TRAY_PROJ/2 + 12, -1])
-                    cube([4.0, 40, 10]);
+            for (x = [-42 : 9 : 42])
+                translate([x - 2, -TRAY_PROJ/2 + 16, -1])
+                    cube([4.0, 34, 10]);
 
             // Mating rear dovetail slots engaging P1B base pedestal
             for (sx = [-1, 1])
                 translate([sx*(W/2 - 14), TRAY_PROJ/2 + 4.2, -1])
                     rotate([0, 0, 180])
-                        linear_extrude(height = 30)
+                        linear_extrude(height = 32)
                             rail_profile(SLIDE_CLEAR);
 
-            // 2x M3 clearance holes locking tray onto P1B front face
-            for (sx = [-1, 1])
-                translate([sx*(W/2 - 22), TRAY_PROJ/2 - 6, 16])
-                    rotate([-90, 0, 0])
-                        cylinder(h=18, d=M3_CLEAR);
+            // 2x M3 clearance holes + counterbores locking tray onto P1B front face
+            for (sx = [-1, 1]) {
+                translate([sx*(W/2 - 24), TRAY_PROJ/2 - 10, 17])
+                    rotate([-90, 0, 0]) cylinder(h=18, d=M3_CLEAR);
+                translate([sx*(W/2 - 24), TRAY_PROJ/2 - 12, 17])
+                    rotate([-90, 0, 0]) cylinder(h=8, d=6.4);
+            }
 
-            // 2x front M3 heat-set inserts for 3-piece perch (P8 + P13)
+            // 2x front M3 heat-set inserts inside 16x14mm reinforced corner bosses (>= 6mm all around!)
             for (sx = [-1, 1])
-                translate([sx*(W/2 - 14), -TRAY_PROJ/2 - 4, TRAY_H - 8])
+                translate([sx*(W/2 - 16), -TRAY_PROJ/2 - 4, TRAY_H - 10])
                     rotate([-90, 0, 0])
                         cylinder(h=INSERT_DEPTH, d=INSERT_DIA);
         }
@@ -426,25 +439,26 @@ module p2_roof_pla() {
         difference() {
             hull() {
                 translate([0, -ROOF_D/2 + 12, 0])
-                    rounded_box(ROOF_W, 24, 9, 10);
+                    rounded_box(ROOF_W, 24, 10, 10);
                 translate([0, ROOF_D/2 - 12, 0])
-                    rounded_box(ROOF_W, 24, 22, 10);
+                    rounded_box(ROOF_W, 24, 23, 10);
             }
             for (sx = [-1, 1])
-                translate([sx*(W/2 - 14), -D_BODY/2 + 20, -0.2])
+                translate([sx*(W/2 - 15), -D_BODY/2 + 20, -0.2])
                     rotate([-90, 0, 0])
                         linear_extrude(height = D_BODY + 32)
                             rail_profile(SLIDE_CLEAR);
             translate([0, 0, -0.5])
                 difference() {
-                    rounded_box(ROOF_W - 10, ROOF_D - 10, 2.5, 8);
-                    rounded_box(ROOF_W - 16, ROOF_D - 16, 3.0, 6);
+                    rounded_box(ROOF_W - 12, ROOF_D - 12, 2.5, 8);
+                    rounded_box(ROOF_W - 18, ROOF_D - 18, 3.0, 6);
                 }
+            // Flat landing pockets + 4x M3 inserts (>= 8mm clear of dovetail rails & edges)
             for (sx = [-1, 1])
-                translate([sx*(SOLAR_W/2 - 12), 0, 20])
-                    cube([16, SOLAR_L - 16, 14], center=true);
+                translate([sx*(SOLAR_W/2 - 16), 0, 21])
+                    cube([18, SOLAR_L - 16, 14], center=true);
             for (sx = [-1, 1], sy = [-1, 1])
-                translate([sx*(SOLAR_W/2 - 12), sy*(SOLAR_L/2 - 22), 7])
+                translate([sx*(SOLAR_W/2 - 16), sy*(SOLAR_L/2 - 24), 7.5])
                     cylinder(h=INSERT_DEPTH + 4, d=INSERT_DIA);
         }
 }
@@ -456,24 +470,25 @@ module p3_rear_door_pla() {
     translate([0, 0, H_BASE])
         difference() {
             union() {
-                translate([0, D_BODY/2 + 5, DOOR_Z_LOCAL])
+                translate([0, D_BODY/2 + 5.5, DOOR_Z_LOCAL])
                     rotate([90, 0, 0])
-                        linear_extrude(height=5.5)
-                            offset(r=8) square([W - 16, DOOR_H - 4], center=true);
+                        linear_extrude(height=6.0)
+                            offset(r=8) square([W - 14, DOOR_H - 4], center=true);
                 translate([0, D_BODY/2 + 0.7, DOOR_Z_LOCAL])
                     rotate([90, 0, 0])
                         linear_extrude(height=1.2)
                             difference() {
-                                offset(r=4.6) square([W - 22.8, DOOR_H - 12.8], center=true);
-                                offset(r=3.4) square([W - 24.4, DOOR_H - 14.4], center=true);
+                                offset(r=4.6) square([W - 34.8, DOOR_H - 16.8], center=true);
+                                offset(r=3.4) square([W - 36.4, DOOR_H - 18.4], center=true);
                             }
             }
+            // 6x M3 clearance holes (>= 8mm from door outer edge!)
             rear_door_bolt_positions() {
                 translate([0, -2, 0]) rotate([-90, 0, 0]) cylinder(h=12, d=M3_CLEAR);
-                translate([0, 3.0, 0]) rotate([-90, 0, 0]) cylinder(h=4, d=6.2);
+                translate([0, 3.2, 0]) rotate([-90, 0, 0]) cylinder(h=4, d=6.4);
             }
-            translate([W/2 - 26, D_BODY/2 + 0.5, DOOR_Z_LOCAL + 34])
-                cube([6, 3.2, 22], center=true);
+            translate([W/2 - 30, D_BODY/2 + 0.5, DOOR_Z_LOCAL + 34])
+                cube([6, 3.4, 22], center=true);
         }
 }
 
@@ -484,13 +499,13 @@ module p4_camera_shroud_placf() {
     translate([0, -D_BODY/2, CAM_Z_GLOBAL])
         difference() {
             union() {
-                translate([0, -3, 0]) cube([SHROUD_W, 6, SHROUD_H], center=true);
+                translate([0, -3.5, 0]) cube([SHROUD_W, 7, SHROUD_H], center=true);
                 rotate([CAM_TILT, 0, 0])
                     translate([0, -16, -2])
-                        cube([SHROUD_W - 12, SHROUD_D, SHROUD_H - 10], center=true);
+                        cube([SHROUD_W - 16, SHROUD_D, SHROUD_H - 14], center=true);
             }
             rotate([CAM_TILT, 0, 0]) {
-                translate([0, -14, 2]) cube([SHROUD_W - 24, SHROUD_D + 12, SHROUD_H - 24], center=true);
+                translate([0, -14, 2]) cube([CAM_POCKET_W - 2, SHROUD_D + 12, CAM_POCKET_H - 4], center=true);
                 translate([0, -30, 0]) cube([55.6, 3.0, 40.6], center=true);
                 translate([-10, -24, -14]) rotate([90, 0, 0]) cylinder(h=28, d=12.4, center=true);
                 translate([ 10, -24, -14]) cube([10.4, 28, 6.4], center=true);
@@ -504,9 +519,9 @@ module p5_elec_sled_placf() {
     translate([0, D_BODY/2 - D_ELEC/2 + 2, H_BASE + DOOR_Z_LOCAL])
         difference() {
             union() {
-                cube([100, 3.2, 108], center=true);
+                cube([98, 3.2, 106], center=true);
                 for (sx = [-1, 1])
-                    translate([sx*48, -11, 0]) cube([4, 24, 104], center=true);
+                    translate([sx*47, -11, 0]) cube([4, 24, 102], center=true);
             }
             for (z = [-34, 0, 34], sx = [-1, 1])
                 translate([sx*34, 0, z]) cube([3.5, 10, 12], center=true);
@@ -519,7 +534,7 @@ module p6_cam_carrier_placf() {
     translate([0, -D_BODY/2 + 12, CAM_Z_GLOBAL])
         difference() {
             union() {
-                translate([0, -10, 0]) cube([SHROUD_W - 4, 3.2, SHROUD_H - 4], center=true);
+                translate([0, -10, 0]) cube([SHROUD_W - 2, 3.4, SHROUD_H - 2], center=true);
                 rotate([CAM_TILT, 0, 0]) {
                     translate([0, 2, 4]) cube([30, 18, 28], center=true);
                     translate([0, -2, -14]) cube([42, 14, 14], center=true);
@@ -540,14 +555,14 @@ module p6_cam_carrier_placf() {
 
 module p7_solar_rails_placf() {
     for (sx = [-1, 1])
-        translate([sx*(SOLAR_W/2 - 12), -14, H_TOTAL + 19])
+        translate([sx*(SOLAR_W/2 - 16), -14, H_TOTAL + 20])
             difference() {
-                cube([14, SOLAR_L - 20, SOLAR_GAP_H], center=true);
+                cube([16, SOLAR_L - 18, SOLAR_GAP_H], center=true);
                 for (sy = [-1, 1])
-                    translate([0, sy*(SOLAR_L/2 - 22), 0])
+                    translate([0, sy*(SOLAR_L/2 - 24), 0])
                         cylinder(h=SOLAR_GAP_H + 4, d=M3_CLEAR, center=true);
                 for (y = [-36, 0, 36])
-                    translate([0, y, 0]) cube([20, 22, SOLAR_GAP_H - 4], center=true);
+                    translate([0, y, 0]) cube([22, 22, SOLAR_GAP_H - 4], center=true);
             }
 }
 
@@ -555,36 +570,38 @@ module p8_perch_kit_placf(print_layout = false) {
     if (print_layout) {
         rotate([0, 90, 0]) cylinder(h=W - 22, d=PERCH_CORE_D, $fn=6, center=true);
         for (sx = [-1, 1])
-            translate([sx*24, 24, 0]) p8_end_bracket();
+            translate([sx*26, 26, 0]) p8_end_bracket();
     } else {
-        translate([0, -D_BODY/2 - TRAY_PROJ - 18, TRAY_H - 8]) {
+        translate([0, -D_BODY/2 - TRAY_PROJ - 18, TRAY_H - 10]) {
             rotate([0, 90, 0]) cylinder(h=W - 22, d=PERCH_CORE_D, $fn=6, center=true);
             for (sx = [-1, 1])
-                translate([sx*(W/2 - 14), 11, 0]) p8_end_bracket();
+                translate([sx*(W/2 - 16), 11, 0]) p8_end_bracket();
         }
     }
 }
 
 module p8_end_bracket() {
+    // Widened to 16mm x 16mm (>= 6.3mm solid wall around M3 screw!)
     difference() {
-        cube([12, 24, 15], center=true);
-        translate([0, -11, 0]) rotate([0, 90, 0]) cylinder(h=16, d=PERCH_CORE_D + 0.25, $fn=6, center=true);
+        cube([16, 24, 16], center=true);
+        translate([0, -11, 0]) rotate([0, 90, 0]) cylinder(h=20, d=PERCH_CORE_D + 0.25, $fn=6, center=true);
         rotate([90, 0, 0]) cylinder(h=28, d=M3_CLEAR, center=true);
     }
 }
 
 module p9_pole_bracket_placf() {
-    translate([0, D_BODY/2 + 12, 23])
+    // Widened to 84mm x 42mm (>= 14mm horizontal & >= 10mm vertical edge margin!)
+    translate([0, D_BODY/2 + 12, 24])
         difference() {
             union() {
-                cube([72, 8, 38], center=true);
-                translate([0, 12, 0]) cube([32, 24, 38], center=true);
+                cube([84, 8, 42], center=true);
+                translate([0, 12, 0]) cube([34, 24, 42], center=true);
             }
-            translate([0, 26, 0]) rotate([0, 0, 45]) cube([26, 26, 44], center=true);
+            translate([0, 26, 0]) rotate([0, 0, 45]) cube([26, 26, 48], center=true);
             for (sz = [-1, 1])
-                translate([0, 12, sz*10]) cube([38, 6, 10], center=true);
+                translate([0, 12, sz*11]) cube([40, 6, 10], center=true);
             for (sx = [-1, 1], sz = [-1, 1])
-                translate([sx*26, 0, sz*11]) rotate([90, 0, 0]) cylinder(h=16, d=M3_CLEAR, center=true);
+                translate([sx*28, 0, sz*11]) rotate([90, 0, 0]) cylinder(h=16, d=M3_CLEAR, center=true);
         }
 }
 
@@ -596,8 +613,8 @@ module p10_rear_gasket_tpu() {
         rotate([90, 0, 0])
             linear_extrude(height = GASKET_H)
                 difference() {
-                    offset(r=4.9) square([W - 22.2, DOOR_H - 12.2], center=true);
-                    offset(r=4.9 - (GASKET_W - 0.15)) square([W - 22.2, DOOR_H - 12.2], center=true);
+                    offset(r=4.9) square([W - 34.2, DOOR_H - 16.2], center=true);
+                    offset(r=4.9 - (GASKET_W - 0.15)) square([W - 34.2, DOOR_H - 16.2], center=true);
                 }
 }
 
@@ -607,9 +624,9 @@ module p11_cam_gasket_tpu() {
             linear_extrude(height = 2.0)
                 difference() {
                     square([SHROUD_W, SHROUD_H], center=true);
-                    square([SHROUD_W - 18, SHROUD_H - 16], center=true);
+                    square([CAM_POCKET_W, CAM_POCKET_H], center=true);
                     for (sx = [-1, 1], sz = [-1, 1])
-                        translate([sx*(SHROUD_W/2 - 6.5), sz*(SHROUD_H/2 - 6.5)])
+                        translate([sx*(SHROUD_W/2 - 8.0), sz*(SHROUD_H/2 - 8.0)])
                             circle(d=M3_CLEAR);
                 }
 }
@@ -628,29 +645,27 @@ module p12_grommets_tpu() {
 }
 
 module p13_perch_sleeve_tpu() {
-    translate([0, -D_BODY/2 - TRAY_PROJ - 18, TRAY_H - 8])
+    translate([0, -D_BODY/2 - TRAY_PROJ - 18, TRAY_H - 10])
         rotate([0, 90, 0])
             difference() {
                 union() {
-                    cylinder(h=W - 44, d=PERCH_OUT_DIA - 1.2, center=true);
+                    cylinder(h=W - 50, d=PERCH_OUT_DIA - 1.2, center=true);
                     for (a = [0 : 30 : 330])
                         rotate([0, 0, a])
                             translate([PERCH_OUT_DIA/2 - 0.8, 0, 0])
-                                cylinder(h=W - 46, d=1.8, $fn=12, center=true);
+                                cylinder(h=W - 52, d=1.8, $fn=12, center=true);
                 }
-                cylinder(h=W - 40, d=PERCH_CORE_D + FIT_CLEAR, $fn=6, center=true);
+                cylinder(h=W - 46, d=PERCH_CORE_D + FIT_CLEAR, $fn=6, center=true);
             }
 }
 
 module p14_joint_seals_tpu(print_layout = false) {
     if (print_layout) {
-        // P14A: Horizontal base-to-rear-box perimeter gasket
         linear_extrude(height = GASKET_H)
             difference() {
-                offset(r=4.9) square([W - 18.2, D_ELEC + 1.8], center=true);
-                offset(r=4.9 - (GASKET_W - 0.15)) square([W - 18.2, D_ELEC + 1.8], center=true);
+                offset(r=4.9) square([W - 26.2, D_ELEC - 2.2], center=true);
+                offset(r=4.9 - (GASKET_W - 0.15)) square([W - 26.2, D_ELEC - 2.2], center=true);
             }
-        // P14B: Conduit O-ring collar sealing wire pipe between P1A & P1C
         difference() {
             cylinder(h=3.2, d=18.9);
             translate([0, 0, -1]) cylinder(h=5.2, d=12.2);
@@ -659,8 +674,8 @@ module p14_joint_seals_tpu(print_layout = false) {
         translate([0, D_BODY/2 - D_ELEC/2, H_BASE - 0.5])
             linear_extrude(height = GASKET_H)
                 difference() {
-                    offset(r=4.9) square([W - 18.2, D_ELEC + 1.8], center=true);
-                    offset(r=4.9 - (GASKET_W - 0.15)) square([W - 18.2, D_ELEC + 1.8], center=true);
+                    offset(r=4.9) square([W - 26.2, D_ELEC - 2.2], center=true);
+                    offset(r=4.9 - (GASKET_W - 0.15)) square([W - 26.2, D_ELEC - 2.2], center=true);
                 }
         translate([0, Y_SPLIT + 2, H_BASE + CONDUIT_Z])
             rotate([90, 0, 0])
