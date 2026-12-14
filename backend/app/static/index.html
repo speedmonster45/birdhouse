@@ -7,10 +7,11 @@
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
+  <div id="app-shell">
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand-lockup">
-        <div class="brand-mark" aria-hidden="true">🐦</div>
+        <button id="brand-easter-egg" class="brand-mark" onclick="openHidden3DShowcase()" aria-label="AvianLens S3 Hardware Explorer">🐦</button>
         <div>
           <h1 class="brand-title">AvianLens S3</h1>
           <div class="brand-sub">
@@ -206,6 +207,49 @@
 
   <!-- Global Accessible Hover Tooltip -->
   <div id="ui-tooltip" class="ui-tooltip" role="tooltip"></div>
+  </div><!-- /#app-shell -->
+
+  <!-- Hidden Lazy-Loaded Interactive 3D Hardware Showcase (Loads ONLY on bird icon click!) -->
+  <section id="cad-stage" class="cad-stage" aria-label="Interactive 3D AvianLens S3 Assembly Viewer" aria-hidden="true">
+    <div class="cad-topbar">
+      <div class="cad-title-group">
+        <button class="cad-ctrl-btn" onclick="closeHidden3DShowcase()" data-tooltip="Wipe back to the AvianLens bird feed dashboard">← Back to Sanctuary</button>
+        <div>
+          <h2>AvianLens S3 — Interactive 3D Engineering Assembly</h2>
+          <span>Drag to rotate · Scroll/pinch to zoom · Click any part for material &amp; design annotations</span>
+        </div>
+      </div>
+      <div class="cad-btn-row">
+        <button id="cad-btn-explode" class="cad-ctrl-btn active" data-tooltip="Smoothly animate between assembled and exploded view">💥 Explode View</button>
+        <button id="cad-btn-xray" class="cad-ctrl-btn" data-tooltip="Make outer PLA shell translucent to see inside assembled feeder">👁️ X-Ray Shell</button>
+        <button id="cad-btn-pins" class="cad-ctrl-btn active" data-tooltip="Show or hide floating 3D part ID callouts">🏷️ Labels</button>
+        <button id="cad-btn-spin" class="cad-ctrl-btn" data-tooltip="Toggle smooth turntable auto-rotation">🔄 Spin</button>
+        <button id="cad-btn-reset" class="cad-ctrl-btn" data-tooltip="Reset camera angle and clear selection">⌖ Reset</button>
+      </div>
+    </div>
+
+    <div class="cad-workspace">
+      <div id="cad-canvas-wrap">
+        <div id="cad-pin-layer"></div>
+      </div>
+      <aside class="cad-sidebar" aria-label="Part annotations and material filter">
+        <div id="cad-annotation-card" class="cad-anno-card">
+          <div class="cad-anno-empty">Click any 3D component (or pick from the catalog below) to inspect its material, Bambu P2S print spec, and engineering purpose.</div>
+        </div>
+        <div id="cad-cat-pills" class="cad-chips"></div>
+        <div id="cad-part-list" class="cad-part-list"></div>
+      </aside>
+    </div>
+
+    <div class="cad-controls">
+      <div class="cad-slider-wrap">
+        <span>Assembled</span>
+        <input id="cad-explode-slider" type="range" min="0" max="100" value="0" aria-label="Explode assembly amount">
+        <span>Exploded</span>
+      </div>
+      <span style="font-size:12px;color:#8EA9A1">33 modeled parts · PLA · PLA-CF · TPU 95A · Acrylic · Electronics · 30× M3 Stainless &amp; Brass Inserts</span>
+    </div>
+  </section>
 
   <script src="/static/app.js"></script>
 </body>

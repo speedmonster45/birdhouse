@@ -784,8 +784,50 @@ function escapeJs(str) {
   return String(str ?? "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 }
 
+// ============================================================================
+// 7. HIDDEN LAZY-LOADED 3D ASSEMBLY STAGE (ZERO STARTUP COST!)
+//    Loads Three.js & builds the 3D scene ONLY when the user clicks the bird icon!
+// ============================================================================
+let cadViewerInstance = null;
+let cadLoading = false;
+
+async function openHidden3DShowcase() {
+  closeTourOnly();
+  const stage = document.getElementById("cad-stage");
+  stage.setAttribute("aria-hidden", "false");
+  document.body.classList.add("cad-open");
+
+  if (!cadViewerInstance && !cadLoading) {
+    cadLoading = true;
+    const card = document.getElementById("cad-annotation-card");
+    if (card) card.innerHTML = `<div class="cad-anno-empty">Initializing 3D WebGL CAD Assembly...</div>`;
+    try {
+      const mod = await import("/static/cad_viewer.js");
+      cadViewerInstance = new mod.AvianLens3DViewer(stage);
+      cadViewerInstance.selectPart(null);
+      cadViewerInstance.start();
+    } catch (err) {
+      if (card) card.innerHTML = `<div class="cad-anno-empty">3D Viewer Error: ${escapeHtml(String(err))}</div>`;
+    } finally {
+      cadLoading = false;
+    }
+  } else if (cadViewerInstance) {
+    cadViewerInstance.start();
+  }
+}
+
+function closeHidden3DShowcase() {
+  document.body.classList.remove("cad-open");
+  document.getElementById("cad-stage").setAttribute("aria-hidden", "true");
+  if (cadViewerInstance) cadViewerInstance.pause();
+}
+
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    if (document.body.classList.contains("cad-open")) {
+      closeHidden3DShowcase();
+      return;
+    }
     closeLightbox();
     if (state.tourOpen) closeTourOnly();
   }
