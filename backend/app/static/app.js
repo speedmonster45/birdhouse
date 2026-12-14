@@ -294,9 +294,28 @@ function autoClearSamplesOnRealCapture() {
   syncShowcaseUi();
 }
 
+function blockTourScroll(e) {
+  if (!state.tourOpen) return;
+  if (e.target && e.target.closest && e.target.closest("#tour-popover")) return;
+  e.preventDefault();
+}
+
+function setTourScrollLocked(locked) {
+  document.body.classList.toggle("tour-locked", locked);
+  document.getElementById("tour-blocker").classList.toggle("hidden", !locked);
+  if (locked) {
+    window.addEventListener("wheel", blockTourScroll, { passive: false });
+    window.addEventListener("touchmove", blockTourScroll, { passive: false });
+  } else {
+    window.removeEventListener("wheel", blockTourScroll);
+    window.removeEventListener("touchmove", blockTourScroll);
+  }
+}
+
 function closeTourOnly() {
   localStorage.setItem(STORAGE_TOUR_DONE, "1");
   state.tourOpen = false;
+  setTourScrollLocked(false);
   document.getElementById("tour-spotlight").classList.add("hidden");
   document.getElementById("tour-popover").classList.add("hidden");
 }
@@ -321,29 +340,50 @@ function positionSpotlightAndPopover() {
     return;
   }
 
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const isMobile = vw <= 640;
   const r = target.getBoundingClientRect();
-  const pad = 6;
+  const pad = isMobile ? 4 : 6;
+
+  // Clamp spotlight cleanly inside viewport bounds
+  const spotTop = Math.max(4, Math.min(vh - 40, r.top - pad));
+  const spotLeft = Math.max(4, r.left - pad);
+  const spotW = Math.min(vw - spotLeft - 4, r.width + pad * 2);
+  const spotH = Math.min(vh - spotTop - 4, r.height + pad * 2);
+
   spot.classList.remove("hidden");
-  spot.style.top = `${Math.max(4, r.top - pad)}px`;
-  spot.style.left = `${Math.max(4, r.left - pad)}px`;
-  spot.style.width = `${Math.min(window.innerWidth - 8, r.width + pad * 2)}px`;
-  spot.style.height = `${Math.min(window.innerHeight - 8, r.height + pad * 2)}px`;
+  spot.style.top = `${Math.round(spotTop)}px`;
+  spot.style.left = `${Math.round(spotLeft)}px`;
+  spot.style.width = `${Math.round(Math.max(24, spotW))}px`;
+  spot.style.height = `${Math.round(Math.max(24, spotH))}px`;
 
   pop.classList.remove("hidden");
   const pw = pop.offsetWidth;
   const ph = pop.offsetHeight;
 
-  let popLeft = r.left + r.width / 2 - pw / 2;
-  popLeft = Math.max(12, Math.min(window.innerWidth - pw - 12, popLeft));
+  if (isMobile) {
+    // On mobile: center horizontally and dock strictly opposite the highlighted zone
+    // so the card NEVER overlaps the highlight and NEVER drifts off-screen!
+    const popLeft = Math.round((vw - pw) / 2);
+    const targetCenterY = spotTop + spotH / 2;
+    const dockAtBottom = targetCenterY < vh * 0.52;
+    const popTop = dockAtBottom
+      ? Math.max(70, vh - ph - 74) // Safely above bottom nav bar
+      : Math.min(vh - ph - 74, 72); // Safely below sticky header
+    pop.style.left = `${Math.max(10, popLeft)}px`;
+    pop.style.top = `${Math.round(popTop)}px`;
+    return;
+  }
 
-  // Prefer placing popover cleanly below highlighted element; flip above if tight at bottom
-  let popTop = r.bottom + 14;
-  if (popTop + ph > window.innerHeight - 66) {
-    popTop = r.top - ph - 14;
+  let popLeft = r.left + r.width / 2 - pw / 2;
+  popLeft = Math.max(12, Math.min(vw - pw - 12, popLeft));
+
+  let popTop = spotTop + spotH + 14;
+  if (popTop + ph > vh - 72) {
+    popTop = spotTop - ph - 14;
   }
-  if (popTop < 68) {
-    popTop = Math.max(72, window.innerHeight - ph - 76);
-  }
+  popTop = Math.max(72, Math.min(vh - ph - 72, popTop));
 
   pop.style.left = `${Math.round(popLeft)}px`;
   pop.style.top = `${Math.round(popTop)}px`;
@@ -353,9 +393,12 @@ function openTour(stepIdx) {
   state.tourStep = stepIdx;
   state.tourOpen = true;
   const s = TOUR_STEPS[stepIdx];
+
+  // Temporarily unlock scroll so we can snap target cleanly into view, then hard-lock!
+  setTourScrollLocked(false);
   showTab(s.tab);
 
-  document.getElementById("tour-pill").textContent = `STEP ${stepIdx + 1} OF ${TOUR_STEPS.length}`;
+  document.getElementById("tour-pill").textContent = `STEP ${stepIdx + 1} / ${TOUR_STEPS.length}`;
   document.getElementById("tour-title").textContent = s.title;
   document.getElementById("tour-body").textContent = s.body;
   document.getElementById("tour-prev").style.visibility = stepIdx === 0 ? "hidden" : "visible";
@@ -367,15 +410,25 @@ function openTour(stepIdx) {
 
   const target = document.querySelector(s.selector);
   if (target) {
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    // Instant snap (no async smooth-scroll chase!) so spotlight locks accurately on mobile
+    const rect = target.getBoundingClientRect();
+    const absTop = rect.top + window.scrollY;
+    const isTopHeaderEl = s.selector === "#btn-usb-snap";
+    const desiredScrollY = isTopHeaderEl
+      ? 0
+      : Math.max(0, absTop - (window.innerWidth <= 640 ? 96 : 140));
+    window.scrollTo({ top: desiredScrollY, behavior: "instant" });
   }
-  setTimeout(positionSpotlightAndPopover, 260);
+
+  requestAnimationFrame(() => {
+    positionSpotlightAndPopover();
+    setTourScrollLocked(true);
+  });
 }
 
 function stepTour(delta) {
   const next = state.tourStep + delta;
   if (next >= TOUR_STEPS.length) {
-    // Finishing tour closes the spotlight ONLY — samples stay until a real photo is captured!
     closeTourOnly();
     showTab("feed");
     return;
@@ -384,7 +437,6 @@ function stepTour(delta) {
 }
 
 window.addEventListener("resize", positionSpotlightAndPopover);
-window.addEventListener("scroll", positionSpotlightAndPopover, true);
 
 // ============================================================================
 // 4. NAVIGATION & DATA LOADING

@@ -197,15 +197,18 @@
     <div class="modal-card" id="lightbox-content"></div>
   </div>
 
-  <!-- Non-Blurred Spotlight Highlight + Compact Guided Tour Popover -->
+  <!-- Non-Blurred Spotlight Highlight + Scroll-Locked Compact Guided Tour Popover -->
+  <div id="tour-blocker" class="tour-blocker hidden" aria-hidden="true"></div>
   <div id="tour-spotlight" class="tour-spotlight hidden" aria-hidden="true"></div>
-  <div id="tour-popover" class="tour-popover hidden" role="dialog" aria-modal="false" aria-labelledby="tour-title">
-    <span class="tour-step-pill" id="tour-pill">STEP 1 OF 5</span>
+  <div id="tour-popover" class="tour-popover hidden" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+    <div class="tour-head-row">
+      <span class="tour-step-pill" id="tour-pill">STEP 1 OF 5</span>
+      <div class="tour-dots" id="tour-dots"></div>
+    </div>
     <h3 id="tour-title">Welcome to AvianLens S3</h3>
     <p id="tour-body"></p>
-    <div class="tour-dots" id="tour-dots"></div>
     <div class="tour-actions">
-      <button class="text-link" onclick="closeTourOnly()" data-tooltip="Close the walkthrough while keeping sample birds until your first real capture">Close Tour</button>
+      <button class="text-link" onclick="closeTourOnly()" data-tooltip="Close walkthrough (keeps sample birds until first real photo)">Close</button>
       <div style="display:flex;gap:6px">
         <button class="btn btn-subtle" id="tour-prev" onclick="stepTour(-1)" style="padding:7px 11px">Back</button>
         <button class="btn btn-primary" id="tour-next" onclick="stepTour(1)" style="padding:7px 12px">Next →</button>
