@@ -34,6 +34,14 @@ def init_ab_tables() -> None:
     with get_conn() as conn:
         conn.executescript(
             """
+            CREATE TABLE IF NOT EXISTS visitors (
+                visitor_id TEXT PRIMARY KEY,
+                env TEXT NOT NULL,
+                first_seen INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL,
+                visit_count INTEGER NOT NULL DEFAULT 1,
+                device_type TEXT NOT NULL DEFAULT 'desktop'
+            );
             CREATE TABLE IF NOT EXISTS ab_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp INTEGER NOT NULL,
@@ -46,6 +54,49 @@ def init_ab_tables() -> None:
             CREATE INDEX IF NOT EXISTS idx_ab_exp ON ab_events(experiment, variant, event_name);
             """
         )
+
+
+def track_visitor(visitor_id: str, user_agent: str = "") -> dict:
+    """First-party cookie-backed new vs. returning visitor tracker (works on Render & local Wi-Fi!)."""
+    now = int(time.time())
+    ua = (user_agent or "").lower()
+    dev_type = "mobile" if any(k in ua for k in ("iphone", "android", "mobile", "ipad")) else "desktop"
+
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT first_seen, last_seen, visit_count FROM visitors WHERE visitor_id=?",
+            (visitor_id,),
+        ).fetchone()
+        if not row:
+            conn.execute(
+                "INSERT INTO visitors(visitor_id, env, first_seen, last_seen, visit_count, device_type) VALUES (?, ?, ?, ?, 1, ?)",
+                (visitor_id, APP_ENV, now, now, dev_type),
+            )
+            return {"is_new_visitor": True, "visit_count": 1, "device_type": dev_type}
+
+        # Increment visit_count only if > 30 min since last seen (new session)
+        new_count = row["visit_count"] + (1 if (now - row["last_seen"]) > 1800 else 0)
+        conn.execute(
+            "UPDATE visitors SET last_seen=?, visit_count=?, device_type=? WHERE visitor_id=?",
+            (now, new_count, dev_type, visitor_id),
+        )
+        return {"is_new_visitor": False, "visit_count": new_count, "device_type": dev_type}
+
+
+def get_visitor_stats() -> dict:
+    now = int(time.time())
+    day_ago = now - 86400
+    with get_conn() as conn:
+        total = conn.execute("SELECT COUNT(*) FROM visitors").fetchone()[0]
+        returning = conn.execute("SELECT COUNT(*) FROM visitors WHERE visit_count > 1").fetchone()[0]
+        new_24h = conn.execute("SELECT COUNT(*) FROM visitors WHERE first_seen >= ?", (day_ago,)).fetchone()[0]
+        mobile = conn.execute("SELECT COUNT(*) FROM visitors WHERE device_type = 'mobile'").fetchone()[0]
+    return {
+        "total_unique_visitors": total,
+        "returning_visitors": returning,
+        "new_last_24h": new_24h,
+        "mobile_visitors": mobile,
+    }
 
 
 def assign_variants(visitor_id: str) -> Dict[str, str]:

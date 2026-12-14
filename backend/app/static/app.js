@@ -328,6 +328,11 @@ function replayTour() {
   openTour(0);
 }
 
+function getStickyHeaderBottom() {
+  const bar = document.querySelector(".topbar");
+  return bar ? Math.ceil(bar.getBoundingClientRect().height) : 72;
+}
+
 function positionSpotlightAndPopover() {
   if (!state.tourOpen) return;
   const step = TOUR_STEPS[state.tourStep];
@@ -343,14 +348,22 @@ function positionSpotlightAndPopover() {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const isMobile = vw <= 640;
+  const headerH = getStickyHeaderBottom();
+  const navH = 66;
+  const isTopHeaderEl = step.selector === "#btn-usb-snap";
   const r = target.getBoundingClientRect();
   const pad = isMobile ? 4 : 6;
 
-  // Clamp spotlight cleanly inside viewport bounds
-  const spotTop = Math.max(4, Math.min(vh - 40, r.top - pad));
+  // Clamp spotlight strictly BELOW the sticky topbar (unless highlighting a button inside topbar)
+  const minTop = isTopHeaderEl ? 4 : headerH + 6;
+  const maxBot = vh - navH - 4;
+  const rawTop = r.top - pad;
+  const rawBot = r.bottom + pad;
+  const spotTop = Math.max(minTop, Math.min(maxBot - 32, rawTop));
+  const spotBot = Math.max(spotTop + 28, Math.min(maxBot, rawBot));
   const spotLeft = Math.max(4, r.left - pad);
   const spotW = Math.min(vw - spotLeft - 4, r.width + pad * 2);
-  const spotH = Math.min(vh - spotTop - 4, r.height + pad * 2);
+  const spotH = spotBot - spotTop;
 
   spot.classList.remove("hidden");
   spot.style.top = `${Math.round(spotTop)}px`;
@@ -363,20 +376,18 @@ function positionSpotlightAndPopover() {
   const ph = pop.offsetHeight;
 
   if (isMobile) {
-    // On mobile: always clamp popover strictly inside visible viewport (above bottom nav)
     const popLeft = Math.round((vw - pw) / 2);
-    const spaceBelow = vh - 72 - (spotTop + spotH);
-    const spaceAbove = spotTop - 68;
+    const spaceBelow = maxBot - spotBot;
+    const spaceAbove = spotTop - minTop;
     let popTop;
     if (spaceBelow >= ph + 10) {
-      popTop = spotTop + spotH + 10;
+      popTop = spotBot + 10;
     } else if (spaceAbove >= ph + 10) {
       popTop = spotTop - ph - 10;
     } else {
-      // Target fills most of viewport -> pin cleanly at bottom above nav bar
-      popTop = vh - ph - 72;
+      popTop = maxBot - ph - 4;
     }
-    popTop = Math.max(66, Math.min(vh - ph - 70, popTop));
+    popTop = Math.max(headerH + 8, Math.min(maxBot - ph - 4, popTop));
     pop.style.left = `${Math.max(10, popLeft)}px`;
     pop.style.top = `${Math.round(popTop)}px`;
     return;
@@ -385,11 +396,11 @@ function positionSpotlightAndPopover() {
   let popLeft = r.left + r.width / 2 - pw / 2;
   popLeft = Math.max(12, Math.min(vw - pw - 12, popLeft));
 
-  let popTop = spotTop + spotH + 14;
-  if (popTop + ph > vh - 72) {
+  let popTop = spotBot + 14;
+  if (popTop + ph > maxBot) {
     popTop = spotTop - ph - 14;
   }
-  popTop = Math.max(72, Math.min(vh - ph - 72, popTop));
+  popTop = Math.max(headerH + 8, Math.min(maxBot - ph - 4, popTop));
 
   pop.style.left = `${Math.round(popLeft)}px`;
   pop.style.top = `${Math.round(popTop)}px`;
@@ -400,7 +411,6 @@ function openTour(stepIdx) {
   state.tourOpen = true;
   const s = TOUR_STEPS[stepIdx];
 
-  // Temporarily unlock scroll so we can snap target cleanly into view, then hard-lock!
   setTourScrollLocked(false);
   showTab(s.tab);
 
@@ -416,13 +426,14 @@ function openTour(stepIdx) {
 
   const target = document.querySelector(s.selector);
   if (target) {
-    // Instant snap (no async smooth-scroll chase!) so spotlight locks accurately on mobile
+    // Measure ACTUAL live sticky header height so the highlighted component is NEVER covered!
+    const headerH = getStickyHeaderBottom();
     const rect = target.getBoundingClientRect();
     const absTop = rect.top + window.scrollY;
     const isTopHeaderEl = s.selector === "#btn-usb-snap";
     const desiredScrollY = isTopHeaderEl
       ? 0
-      : Math.max(0, absTop - (window.innerWidth <= 640 ? 96 : 140));
+      : Math.max(0, absTop - headerH - 18);
     window.scrollTo({ top: desiredScrollY, behavior: "instant" });
   }
 

@@ -27,8 +27,10 @@ from app.experiments import (
     EXPERIMENTS,
     assign_variants,
     get_ab_summary,
+    get_visitor_stats,
     init_ab_tables,
     record_ab_event,
+    track_visitor,
 )
 
 load_dotenv()
@@ -175,6 +177,7 @@ def health():
 # ============================================================================
 @app.get("/api/v1/experiments")
 def get_experiments(
+    request: Request,
     response: Response,
     avianlens_vid: Optional[str] = Cookie(default=None),
 ):
@@ -183,14 +186,18 @@ def get_experiments(
         response.set_cookie(
             key="avianlens_vid",
             value=vid,
-            max_age=60 * 60 * 24 * 90,
+            max_age=60 * 60 * 24 * 365,
             httponly=False,
             samesite="lax",
         )
+    v_info = track_visitor(vid, request.headers.get("user-agent", ""))
     return {
         "env": APP_ENV,
         "is_dev": APP_ENV == "dev",
         "visitor_id": vid,
+        "is_new_visitor": v_info["is_new_visitor"],
+        "visit_count": v_info["visit_count"],
+        "device_type": v_info["device_type"],
         "variants": assign_variants(vid),
         "definitions": EXPERIMENTS,
     }
@@ -211,7 +218,11 @@ def post_ab_event(body: AbEventPayload):
 
 @app.get("/api/v1/experiments/summary")
 def ab_metrics_summary():
-    return {"env": APP_ENV, "summary": get_ab_summary()}
+    return {
+        "env": APP_ENV,
+        "visitors": get_visitor_stats(),
+        "summary": get_ab_summary(),
+    }
 
 
 @app.get("/api/v1/ota/{filename}")
