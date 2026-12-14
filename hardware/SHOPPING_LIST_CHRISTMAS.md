@@ -20,6 +20,7 @@
 
 | Item | Exact Spec | Qty | Est. Cost | Where to Buy (Fastest) |
 |---|---|---|---|---|
+| **2.4 GHz u.FL (IPEX) Wi-Fi Antenna** | 2.4 GHz FPC/dipole antenna with **IPEX / u.FL (MHF1)** connector (REQUIRED for XIAO ESP32-S3 Wi-Fi!) | 1–2 | \$6 | Amazon Prime (1–2 day): search `2.4GHz u.FL IPEX WiFi antenna ESP32` *(check original XIAO box too!)* |
 | **M3 Heat-Set Inserts** | M3 × 5.7 mm (OD 4.6 mm) knurled brass inserts (Ruthex / CNC Kitchen / uxcell 100-pc) | 1 pack | \$10 | Amazon Prime (1–2 day): search `M3x5.7 brass heat set inserts` |
 | **M3 Stainless Screw Kit** | M3 A4/316 (or 304) stainless socket cap screws (`M3×10`, `M3×16`, `M3×20` + washers) | 1 kit | \$11 | Amazon Prime (1–2 day): search `M3 stainless socket head cap screw assortment 10mm 16mm 20mm` |
 | **Clear Cast Acrylic Sheet** | 2.0 mm (`0.080"`) clear cast acrylic (PMMA) — cut to `55×40 mm` lens + `2× 38×100 mm` seed windows | 1 sheet | \$8 | **Local Home Depot / Lowe's** (OPTIX 0.080" Acrylic Sheet — same-day!) or Amazon Prime |

@@ -168,17 +168,33 @@ class ConfigCallbacks : public NimBLECharacteristicCallbacks {
     }
 };
 
+bool initCamera();
+
 void runBleProvisioningMode() {
     String suffix  = getShortMacSuffix();
     String bleName = String(BLE_DEVICE_PREFIX) + suffix;
     String apSsid  = String("AvianLens-Setup-") + suffix;
     Serial.println("[SETUP] Starting Dual Provisioning -> BLE: " + bleName + " | SoftAP: " + apSsid);
 
+    // 0. Diagnostic 2.4 GHz Wi-Fi scan (verifies u.FL antenna & shows visible 2.4 GHz SSIDs)
+    WiFi.mode(WIFI_STA);
+    WiFi.disconnect(true);
+    delay(100);
+    int nNets = WiFi.scanNetworks();
+    Serial.printf("[WIFI SCAN] Found %d visible 2.4 GHz networks:\n", nNets);
+    for (int i = 0; i < min(nNets, 8); i++) {
+        Serial.printf("  - \"%s\" (RSSI %d dBm, ch %d)\n",
+                      WiFi.SSID(i).c_str(), WiFi.RSSI(i), WiFi.channel(i));
+    }
+    if (nNets <= 0) {
+        Serial.println("[WIFI SCAN] WARNING: 0 networks seen! Check that the u.FL Wi-Fi antenna is snapped onto the XIAO S3!");
+    }
+
     // 1. Start SoftAP Captive Portal immediately (explicit 192.168.4.1 + iOS 302 redirect)
     WiFi.mode(WIFI_AP_STA);
     IPAddress apIP(192, 168, 4, 1);
     WiFi.softAPConfig(apIP, apIP, IPAddress(255, 255, 255, 0));
-    WiFi.softAP(apSsid.c_str(), BLE_POP_PIN, 6);
+    WiFi.softAP(apSsid.c_str(), BLE_POP_PIN);
     delay(250);
     Serial.println("[SETUP] SoftAP IP: " + WiFi.softAPIP().toString());
 
@@ -275,6 +291,44 @@ void runBleProvisioningMode() {
         dns.processNextRequest();
         server.handleClient();
 
+        // Also accept direct USB Serial commands:
+        //   "PROV:{...}" -> provision Wi-Fi over USB-C
+        //   "SNAP_USB"   -> capture live XGA JPEG & stream over USB-C (works with NO Wi-Fi antenna!)
+        if (Serial.available()) {
+            String line = Serial.readStringUntil('\n');
+            line.trim();
+            if (line.startsWith("PROV:")) {
+                bleConfigJson = line.substring(5);
+                blePayloadReady = true;
+            } else if (line == "SNAP_USB") {
+                static bool usbCamReady = false;
+                if (!usbCamReady) {
+                    usbCamReady = initCamera();
+                    if (usbCamReady) {
+                        for (int i = 0; i < 3; i++) {
+                            camera_fb_t* w = esp_camera_fb_get();
+                            if (w) esp_camera_fb_return(w);
+                            delay(80);
+                        }
+                    }
+                }
+                if (!usbCamReady) {
+                    Serial.println("<<JPG_ERR:CAM_INIT_FAILED>>");
+                } else {
+                    camera_fb_t* fb = esp_camera_fb_get();
+                    if (!fb) {
+                        Serial.println("<<JPG_ERR:CAPTURE_FAILED>>");
+                    } else {
+                        Serial.printf("<<JPG_START:%u>>", (unsigned)fb->len);
+                        Serial.write(fb->buf, fb->len);
+                        Serial.println("<<JPG_END>>");
+                        Serial.flush();
+                        esp_camera_fb_return(fb);
+                    }
+                }
+            }
+        }
+
         if (blePayloadReady) {
             blePayloadReady = false;
             JsonDocument doc;
@@ -286,7 +340,7 @@ void runBleProvisioningMode() {
             String pop    = doc["pop"] | "";
             String ssid   = doc["ssid"] | "";
             String pass   = doc["pass"] | "";
-            String apiUrl = doc["api_url"] | "";
+            String apiUrl = doc["api_url"] | "http://192.168.86.134:8000";
             String apiKey = doc["api_key"] | "dev-feeder-key";
             String defaultDevId = String("feeder-") + suffix;
             String devId  = doc["device_id"].is<const char*>() ? doc["device_id"].as<String>() : defaultDevId;
@@ -299,19 +353,27 @@ void runBleProvisioningMode() {
             }
 
             notifyBleStatus("CONNECTING");
+            Serial.printf("[SETUP] Joining 2.4 GHz Wi-Fi \"%s\"...\n", ssid.c_str());
+            WiFi.softAPdisconnect(true);
+            WiFi.mode(WIFI_STA);
+            delay(150);
             WiFi.begin(ssid.c_str(), pass.c_str());
             unsigned long t0 = millis();
             while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000UL) {
-                delay(200);
+                delay(250);
             }
 
             if (WiFi.status() == WL_CONNECTED) {
                 saveConfig(ssid, pass, apiUrl, apiKey, devId);
                 notifyBleStatus("CONNECTED:" + WiFi.localIP().toString());
+                Serial.println("[SETUP] CONNECTED! IP = " + WiFi.localIP().toString());
                 provisioned = true;
             } else {
+                Serial.printf("[SETUP] WIFI_FAIL (status=%d). Re-enabling SoftAP...\n", (int)WiFi.status());
                 notifyBleStatus("WIFI_FAIL");
-                WiFi.disconnect(false);
+                WiFi.mode(WIFI_AP_STA);
+                WiFi.softAPConfig(apIP, apIP, IPAddress(255, 255, 255, 0));
+                WiFi.softAP(apSsid.c_str(), BLE_POP_PIN);
             }
         }
         delay(10);

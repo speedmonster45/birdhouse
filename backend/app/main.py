@@ -155,6 +155,7 @@ def web_app_dashboard():
     <h1>AvianLens S3</h1>
     <div class="sub" id="hdr-status">Loading feeder status...</div>
   </div>
+  <button onclick="usbSnap()" style="background:#D95D39;color:#fff;border:0;padding:8px 12px;border-radius:8px;font-weight:700;cursor:pointer;margin-right:6px;">Snap USB Photo</button>
   <button onclick="refreshAll()" style="background:#2E3136;color:#fff;border:0;padding:8px 12px;border-radius:8px;font-weight:700;cursor:pointer;">Refresh</button>
 </header>
 
@@ -193,6 +194,20 @@ async function editSpecies(id, current) {
   refreshAll();
 }
 
+async function usbSnap() {
+  document.getElementById("hdr-status").textContent = "Capturing live photo from ESP32-S3 camera over USB-C...";
+  try {
+    const res = await fetch("/api/v1/usb-snap", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) {
+      alert("USB Snap error: " + (data.detail || JSON.stringify(data)));
+    }
+  } catch (e) {
+    alert("USB Snap failed: " + e);
+  }
+  refreshAll();
+}
+
 async function requestSnap() {
   await fetch("/api/v1/feeder/check/" + DEVICE_ID, { method: "POST" });
   alert("Snapshot queued for feeder's next wake (or click 'Snap & Classify Now' on the ESP32 bench page!).");
@@ -215,8 +230,9 @@ async function refreshAll() {
     if (!sightings.length) {
       feedEl.innerHTML = `<div class="card empty">
         <h3>No photos captured yet</h3>
-        <p>Join <b>AvianLens-Setup-*</b> Wi-Fi on your phone (password <code>BIRD-2026</code>), open <code>http://192.168.4.1</code>, and point the feeder at this server URL: <code>${location.origin}</code>.</p>
-        <a class="btn btn-link" href="/setup">Open BLE Wi-Fi Setup Page</a>
+        <p>Click <b>Snap USB Photo</b> below (or in the header) to pull a real live photo straight from your XIAO ESP32-S3 Sense camera over USB-C — works even without the Wi-Fi antenna!</p>
+        <button class="btn" onclick="usbSnap()">Capture First Live Photo Over USB-C</button>
+        <a class="btn btn-dark btn-link" href="/setup">Open Wi-Fi Setup Page</a>
       </div>`;
     } else {
       feedEl.innerHTML = sightings.map(s => {
@@ -268,42 +284,227 @@ def health():
     return {"status": "ok", "version": "1.0.0"}
 
 
+class UsbProvisionPayload(BaseModel):
+    ssid: str
+    pass_: str = ""
+    api_url: str = "http://192.168.86.134:8000"
+    api_key: str = "dev-feeder-key"
+    pop: str = "BIRD-2026"
+    device_id: str = "feeder-01"
+    port: str = "/dev/cu.usbmodem1101"
+
+
+@app.post("/api/v1/usb-snap")
+async def usb_snap_from_esp32(request: Request, port: str = "/dev/cu.usbmodem1101"):
+    """Captures a live JPEG directly from the plugged-in XIAO ESP32-S3 Sense over USB-C and runs full ML classification."""
+    import glob
+    import re
+    import serial
+
+    if not Path(port).exists():
+        matches = sorted(glob.glob("/dev/cu.usbmodem*"))
+        if not matches:
+            raise HTTPException(status_code=404, detail="ESP32-S3 USB port not found.")
+        port = matches[0]
+
+    raw = b""
+    try:
+        with serial.Serial(port, 115200, timeout=0.5) as ser:
+            ser.reset_input_buffer()
+            ser.write(b"SNAP_USB\n")
+            ser.flush()
+            t0 = time.time()
+            while time.time() - t0 < 12.0:
+                chunk = ser.read(4096)
+                if chunk:
+                    raw += chunk
+                    if b"<<JPG_END>>" in raw or b"<<JPG_ERR:" in raw:
+                        break
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"USB serial capture error: {exc}")
+
+    if b"<<JPG_ERR:" in raw:
+        raise HTTPException(status_code=500, detail=raw.decode("utf-8", "replace"))
+
+    m = re.search(rb"<<JPG_START:(\d+)>>", raw)
+    if not m:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Did not receive JPEG header from ESP32 (got {len(raw)} bytes). Try tapping RESET on the board.",
+        )
+    expected_len = int(m.group(1))
+    start_idx = m.end()
+    img_bytes = raw[start_idx : start_idx + expected_len]
+    if len(img_bytes) < 500:
+        raise HTTPException(status_code=500, detail=f"Truncated JPEG ({len(img_bytes)}/{expected_len} bytes)")
+
+    # Feed directly into the exact same storage + Google AIY Birds V1 LiteRT pipeline
+    now = int(time.time())
+    sighting_id = uuid.uuid4().hex[:12]
+    img_path = IMG_DIR / f"{sighting_id}.jpg"
+    thumb_path = THUMB_DIR / f"{sighting_id}.jpg"
+    img_path.write_bytes(img_bytes)
+
+    cls_out = classifier.predict(img_bytes, img_path, thumb_path)
+    llm = analyze_with_llm(img_bytes, cls_out)
+
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO feeder_status(device_id, last_seen, battery_mv, rssi, fw_version, snapshot_requested)
+            VALUES ('feeder-01', ?, 4150, 0, '1.0.0-usb', 0)
+            ON CONFLICT(device_id) DO UPDATE SET
+                last_seen=excluded.last_seen, battery_mv=4150, fw_version='1.0.0-usb', snapshot_requested=0
+            """,
+            (now,),
+        )
+        conn.execute(
+            """
+            INSERT INTO sightings (
+                id, device_id, timestamp, image_path, thumb_path, trigger_reason, distance_mm,
+                dhash_hex, taxon_class, classifier_species, classifier_confidence, top3_json,
+                verified_species, is_bird, plumage_notes, behavior, field_note, seed_low,
+                user_corrected_species, notified
+            ) VALUES (?, 'feeder-01', ?, ?, ?, 'usb_live_cam', 220, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)
+            """,
+            (
+                sighting_id,
+                now,
+                f"/images/{sighting_id}.jpg",
+                f"/thumbs/{sighting_id}.jpg",
+                cls_out.dhash_hex,
+                cls_out.taxon_class,
+                cls_out.top_species,
+                cls_out.confidence,
+                json.dumps(cls_out.top3),
+                llm.verified_species,
+                int(llm.is_bird),
+                llm.plumage_notes,
+                llm.behavior,
+                llm.field_note,
+                int(llm.seed_tray_low),
+            ),
+        )
+
+    return {
+        "status": "ok",
+        "sighting_id": sighting_id,
+        "bytes": len(img_bytes),
+        "species": llm.verified_species,
+        "confidence": cls_out.confidence,
+        "top3": cls_out.top3,
+        "image_path": f"/images/{sighting_id}.jpg",
+    }
+
+
+@app.post("/api/v1/usb-provision")
+def usb_provision_esp32(body: UsbProvisionPayload):
+    """Sends Wi-Fi credentials straight over USB-C (/dev/cu.usbmodem1101) — works in any browser!"""
+    import glob
+    import serial
+
+    port = body.port
+    if not Path(port).exists():
+        matches = sorted(glob.glob("/dev/cu.usbmodem*"))
+        if not matches:
+            raise HTTPException(status_code=404, detail="ESP32-S3 USB port not found. Plug in USB-C cable.")
+        port = matches[0]
+
+    payload = json.dumps(
+        {
+            "pop": body.pop.strip(),
+            "ssid": body.ssid.strip(),
+            "pass": body.pass_,
+            "api_url": body.api_url.strip().rstrip("/"),
+            "api_key": body.api_key.strip(),
+            "device_id": body.device_id.strip(),
+        }
+    )
+
+    try:
+        with serial.Serial(port, 115200, timeout=0.5) as ser:
+            ser.write(("PROV:" + payload + "\n").encode("utf-8"))
+            ser.flush()
+            t0 = time.time()
+            chunks = []
+            while time.time() - t0 < 16.0:
+                data = ser.read(512)
+                if data:
+                    text = data.decode("utf-8", "replace")
+                    chunks.append(text)
+                    joined = "".join(chunks)
+                    if "CONNECTED!" in joined or "WIFI_FAIL" in joined or "AUTH_FAIL" in joined:
+                        time.sleep(0.5)
+                        chunks.append(ser.read(512).decode("utf-8", "replace"))
+                        break
+            log_text = "".join(chunks).strip()
+            return {"status": "done", "port": port, "log": log_text or "Sent! Check feeder IP."}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"USB serial error: {exc}")
+
+
 @app.get("/setup", response_class=HTMLResponse)
 def web_ble_setup_page(request: Request):
-    """Zero-Xcode Web Bluetooth provisioning page (Chrome on Mac/Android or Bluefy on iOS)."""
+    """Zero-Xcode Wi-Fi Provisioning page (Direct USB + Web Bluetooth + SoftAP)."""
     default_api = PUBLIC_BASE_URL or str(request.base_url).rstrip("/")
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AvianLens S3 — BLE Wi-Fi Setup</title>
+<title>AvianLens S3 — Wi-Fi Setup</title>
 <style>
   body {{ font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:#F5F5F0; margin:0; padding:18px; color:#1D1F22; }}
-  .card {{ max-width:440px; margin:12px auto; background:#fff; padding:20px; border-radius:14px; box-shadow:0 2px 10px rgba(0,0,0,.06); }}
+  .card {{ max-width:460px; margin:12px auto; background:#fff; padding:20px; border-radius:14px; box-shadow:0 2px 10px rgba(0,0,0,.06); }}
   h2 {{ margin-top:0; }} input,button {{ width:100%; padding:12px; margin:8px 0; box-sizing:border-box; border-radius:9px; font-size:15px; }}
   input {{ border:1px solid #d4d4ce; }} button {{ background:#D95D39; color:#fff; border:0; font-weight:700; cursor:pointer; }}
-  pre {{ background:#1D1F22; color:#8CE99A; padding:12px; border-radius:9px; font-size:12px; white-space:pre-wrap; }}
+  .btn-dark {{ background:#2E3136; }}
+  pre {{ background:#1D1F22; color:#8CE99A; padding:12px; border-radius:9px; font-size:12px; white-space:pre-wrap; max-height:220px; overflow:auto; }}
   .hint {{ font-size:13px; color:#555; line-height:1.4; }}
 </style></head>
 <body><div class="card">
-  <h2>AvianLens S3 — BLE Wi-Fi Setup</h2>
-  <p class="hint">Works directly in <b>Chrome (Mac/Android)</b> or <b>Bluefy (iPhone)</b> — no Xcode build required. Hold a magnet on the rear cover 3 s first.</p>
-  <input id="ssid" placeholder="Home 2.4 GHz Wi-Fi SSID" required>
+  <h2>AvianLens S3 — Wi-Fi Setup</h2>
+  <p class="hint">Enter your <b>2.4 GHz</b> home Wi-Fi below. Since your ESP32-S3 is plugged into your Mac via USB-C, click the orange <b>Send Over USB Cable</b> button for instant setup in any browser!</p>
+  <input id="ssid" placeholder="Home 2.4 GHz Wi-Fi SSID (case-sensitive!)" required>
   <input id="pass" type="password" placeholder="Wi-Fi Password">
   <input id="api" value="{default_api}" placeholder="Backend URL">
   <input id="key" value="{API_KEY}" placeholder="API Key">
   <input id="pop" value="BIRD-2026" placeholder="Proof-of-Possession PIN">
   <input id="dev" value="feeder-01" placeholder="Device ID">
-  <button onclick="pairAndSend()">Connect Over Bluetooth LE & Provision</button>
-  <pre id="log">Ready. Click button above to scan for AvianLens-XXXX...</pre>
-  <p class="hint"><b>iPhone Safari Alternative:</b> Join Wi-Fi <code>AvianLens-Setup-XXXX</code> (password <code>BIRD-2026</code>) and open <code>http://192.168.4.1</code>.</p>
+  <button onclick="sendOverUsb()">Send Wi-Fi Over USB Cable (Fastest)</button>
+  <button class="btn-dark" onclick="pairAndSend()">Or Connect Over Bluetooth LE (Chrome on localhost)</button>
+  <pre id="log">Ready. Fill in your 2.4 GHz SSID & password above...</pre>
+  <p class="hint"><a href="/">← Back to Live Bird Feed Dashboard</a></p>
 </div>
 <script>
 const SVC  = "7a9c1000-4b2e-4f8a-9c31-1e2d3f4a5b60";
 const CFG  = "7a9c1001-4b2e-4f8a-9c31-1e2d3f4a5b60";
 const STAT = "7a9c1002-4b2e-4f8a-9c31-1e2d3f4a5b60";
 const log = (m) => {{ document.getElementById("log").textContent += "\\n" + m; }};
+
+async function sendOverUsb() {{
+  const ssid = document.getElementById("ssid").value.trim();
+  if (!ssid) {{ alert("Enter your 2.4 GHz Wi-Fi name first!"); return; }}
+  log("Sending Wi-Fi credentials to ESP32-S3 over USB cable (takes ~5-10s)...");
+  try {{
+    const res = await fetch("/api/v1/usb-provision", {{
+      method: "POST",
+      headers: {{ "Content-Type": "application/json" }},
+      body: JSON.stringify({{
+        ssid,
+        pass_: document.getElementById("pass").value,
+        api_url: document.getElementById("api").value.trim().replace(/\\/$/, ""),
+        api_key: document.getElementById("key").value.trim(),
+        pop: document.getElementById("pop").value.trim(),
+        device_id: document.getElementById("dev").value.trim(),
+      }})
+    }});
+    const data = await res.json();
+    if (!res.ok) {{ log("ERROR: " + (data.detail || JSON.stringify(data))); return; }}
+    log("ESP32 Response:\\n" + data.log);
+  }} catch (err) {{ log("ERROR: " + err); }}
+}}
+
 async function pairAndSend() {{
   try {{
-    if (!navigator.bluetooth) {{ log("ERROR: Browser lacks Web Bluetooth. Use Chrome or iPhone SoftAP (192.168.4.1)."); return; }}
+    if (!navigator.bluetooth) {{ log("NOTE: Chrome requires http://localhost:8000/setup (not LAN IP) for Web Bluetooth, OR use the orange USB button above!"); return; }}
     log("Scanning for AvianLens-* ...");
     const dev = await navigator.bluetooth.requestDevice({{ filters: [{{ namePrefix: "AvianLens-" }}], optionalServices: [SVC] }});
     log("Connecting to " + dev.name + " ...");
