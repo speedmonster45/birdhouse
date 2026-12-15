@@ -19,6 +19,7 @@ struct FeedView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                ParallaxScrollTracker()
                 BentoStatsView()
 
                 if flags.devActivityForecast {

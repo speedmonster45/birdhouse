@@ -27,6 +27,7 @@ struct LifeListView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                ParallaxScrollTracker()
                 // Yard Milestone Tracker Panel
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Yard & Trail Milestone Tracker")

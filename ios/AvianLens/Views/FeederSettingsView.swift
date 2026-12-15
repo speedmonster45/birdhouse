@@ -27,6 +27,7 @@ struct FeederSettingsView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                ParallaxScrollTracker()
                 // 0. Cross-Platform Account & Google SSO Card (Prod + App)
                 if flags.googleSSOAuth {
                     VStack(alignment: .leading, spacing: 10) {

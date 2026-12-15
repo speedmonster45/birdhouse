@@ -37,11 +37,11 @@ struct SanctuaryPalette {
     let warnInk: Color
     let shadowColor: Color
 
-    init(tokens: ThemeColorTokens) {
+    init(tokens: ThemeColorTokens, glassSurface: Bool = false) {
         self.isDark = tokens.isDark
         self.bg = Color(hex: tokens.bg)
-        self.surface = Color(hex: tokens.surface)
-        self.surfaceAlt = Color(hex: tokens.surfaceAlt)
+        self.surface = Color(hex: tokens.surface, alpha: glassSurface ? 0.88 : 1.0)
+        self.surfaceAlt = Color(hex: tokens.surfaceAlt, alpha: glassSurface ? 0.86 : 1.0)
         self.ink = Color(hex: tokens.ink)
         self.inkSoft = Color(hex: tokens.inkSoft)
         self.border = Color(hex: tokens.border)
@@ -193,7 +193,7 @@ final class ThemeManager: NSObject, ObservableObject {
         )
         withAnimation(.easeInOut(duration: 0.35)) {
             self.isNightActive = night
-            self.palette = SanctuaryPalette(tokens: tokens)
+            self.palette = SanctuaryPalette(tokens: tokens, glassSurface: biomeThemesFeatureEnabled)
         }
         onThemeChanged?()
     }

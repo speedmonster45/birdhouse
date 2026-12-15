@@ -139,7 +139,9 @@ let state = {
     dev_activity_forecast: false,
     dev_rarity_badges: false,
     dev_species_compare: false,
-    dev_cad_blueprint: false
+    dev_cad_blueprint: false,
+    dev_biome_themes: false,
+    dev_watch_styles: false
   },
   auth: {
     authenticated: false,
@@ -263,6 +265,10 @@ function applyFeatureFlagsToUI() {
   if (flagBtnUsb) {
     flagBtnUsb.textContent = `USB: ${usbOn ? "ON" : "OFF"}`;
     flagBtnUsb.classList.toggle("active", usbOn);
+  }
+  if (window.AvianBiomeBackdrop) {
+    window.AvianBiomeBackdrop.setEnabled(Boolean(state.flags.dev_biome_themes));
+    syncBiomeDevButtons();
   }
   syncDevAbButtons();
 
@@ -460,6 +466,33 @@ async function initExperiments() {
   } catch {}
 }
 
+function syncBiomeDevButtons() {
+  if (!window.AvianBiomeBackdrop) return;
+  const bBtn = document.getElementById("dev-btn-biome");
+  const sBtn = document.getElementById("dev-btn-season");
+  const bm = window.AvianBiomeBackdrop.getCurrentBiomeMeta();
+  const sm = window.AvianBiomeBackdrop.getCurrentSeasonMeta();
+  if (bBtn) {
+    bBtn.textContent = bm.label;
+    bBtn.setAttribute("data-tooltip", `Biome Backdrop: ${bm.label} (${bm.birds}) — click to switch`);
+  }
+  if (sBtn) sBtn.textContent = sm.label;
+}
+
+function cycleWebBiome() {
+  if (!window.AvianBiomeBackdrop) return;
+  window.AvianBiomeBackdrop.cycleBiome();
+  syncBiomeDevButtons();
+  trackAbEvent("biome_theme_badge", "web_cycle_biome");
+}
+
+function cycleWebSeason() {
+  if (!window.AvianBiomeBackdrop) return;
+  window.AvianBiomeBackdrop.cycleSeason();
+  syncBiomeDevButtons();
+  trackAbEvent("biome_theme_badge", "web_cycle_season");
+}
+
 function syncDevAbButtons() {
   const map = [
     ["ab-btn-conf", "Badge", "confidence_display"],
@@ -508,6 +541,8 @@ async function openDevLabModal() {
     ["dev_rarity_badges", "Species Rarity & Discovery XP", "rarity_badge_style", "A: Subtle Rarity Pill", "B: Gold XP + Points"],
     ["dev_species_compare", "Look-Alike Species Compare Helper", "compare_layout", "A: Look-Alike Hints", "B: Field-Mark Checklist"],
     ["dev_cad_blueprint", "3D CAD Blueprint Drawing Mode", "cad_default_view", "A: Printed Studio", "B: CAD Blueprint Default"],
+    ["dev_biome_themes", "Living Parallax Biome & Regional Birds", "biome_theme_badge", "A: Compact Pill", "B: Atmospheric Ribbon"],
+    ["dev_watch_styles", "Apple Watch Upgradeable Styles", "watch_default_style", "A: Field Compass", "B: Trail Instrument"],
     ["usb_snap_bench", "USB-C Bench Snap (iPhone-safe)", null, "", ""]
   ];
 

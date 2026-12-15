@@ -623,6 +623,32 @@ body.cad-open .cad-stage { transform: translateX(0); }
   border: 1px solid var(--border); margin-bottom: 7px; font-size: 12.5px;
 }
 
+/* Living Z-Depth Parallax Biome Canvas Backdrop (Dev Only) */
+.biome-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  display: block;
+}
+body.biome-backdrop-active {
+  background: transparent;
+}
+body.biome-backdrop-active #app-shell {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+body.biome-backdrop-active .stat-card,
+body.biome-backdrop-active .bird-card,
+body.biome-backdrop-active .panel,
+body.biome-backdrop-active .dev-forecast-card,
+body.biome-backdrop-active .life-card {
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
 .empty-state {
   background: var(--surface); border: 1px dashed var(--border);
   border-radius: var(--radius); padding: 42px 20px; text-align: center;

@@ -27,6 +27,7 @@ struct BirdSongCatcherView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                ParallaxScrollTracker()
                 // Hero Recorder Studio Card
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {

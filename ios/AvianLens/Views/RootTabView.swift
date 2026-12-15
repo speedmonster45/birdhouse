@@ -1,8 +1,29 @@
 import SwiftUI
 
+struct BackdropScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+struct ParallaxScrollTracker: View {
+    var body: some View {
+        GeometryReader { geo in
+            Color.clear
+                .preference(
+                    key: BackdropScrollOffsetKey.self,
+                    value: geo.frame(in: .named("SanctuaryScrollSpace")).minY
+                )
+        }
+        .frame(height: 0)
+    }
+}
+
 struct RootTabView: View {
     @EnvironmentObject var theme: ThemeManager
     @EnvironmentObject var store: AvianLensStore
+    @State private var scrollParallaxY: CGFloat = 0
 
     var body: some View {
         let p = theme.palette
@@ -13,7 +34,7 @@ struct RootTabView: View {
                 TopBarView()
 
                 ZStack {
-                    p.bg.ignoresSafeArea()
+                    BiomeParallaxBackdropView(scrollOffsetY: scrollParallaxY)
 
                     switch store.selectedTab {
                     case .feed:
@@ -25,6 +46,13 @@ struct RootTabView: View {
                     case .settings:
                         FeederSettingsView()
                     }
+                }
+                .coordinateSpace(name: "SanctuaryScrollSpace")
+                .onPreferenceChange(BackdropScrollOffsetKey.self) { val in
+                    scrollParallaxY = val
+                }
+                .onChange(of: store.selectedTab) { _, _ in
+                    scrollParallaxY = 0
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
