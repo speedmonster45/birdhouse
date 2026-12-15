@@ -15,8 +15,9 @@ firmware/.pio/
 firmware/.venv/
 firmware/.vscode/
 
-# CAD Exports
+# CAD Exports & Archives
 cad/exports/
+cad/archive/
 
 # Mobile / Expo
 mobile/node_modules/

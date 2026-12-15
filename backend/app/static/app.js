@@ -805,9 +805,15 @@ async function triggerUsbSnap() {
   document.getElementById("hdr-status").textContent = "Capturing live photo from ESP32-S3 over USB-C...";
   try {
     const res = await fetch("/api/v1/usb-snap", { method: "POST" });
-    const data = await res.json();
+    const rawText = await res.text();
+    let data = null;
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      data = { detail: rawText || `HTTP ${res.status} server error` };
+    }
     if (!res.ok) {
-      alert("USB Snap Error: " + (data.detail || JSON.stringify(data)));
+      alert("USB Snap Error (" + res.status + "): " + (data.detail || JSON.stringify(data)));
     } else if (!data.accepted) {
       state.lastRejected = data;
       showTab("feed");
@@ -818,7 +824,7 @@ async function triggerUsbSnap() {
       showTab("feed");
     }
   } catch (e) {
-    alert("USB Snap failed: " + e);
+    alert("USB Snap failed: " + (e.message || e));
   }
   refreshAll();
 }

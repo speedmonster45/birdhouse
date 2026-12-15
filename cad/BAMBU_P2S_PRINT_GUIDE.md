@@ -1,36 +1,34 @@
-# Bambu Lab P2S Print-Time Schedule & Assembly Guide (v3 Ultra-Modular)
+# Bambu Lab P2S Print-Time Schedule & Assembly Guide (v3.2 — Verified `< 5h` per Part)
 
-**Goal:** **ZERO supports** and **every single print plate between `55 min` and `2h 55m`** on your **Bambu Lab P2S** (`0.4 mm` hardened steel nozzle, Textured PEI plate) — easy to print one short plate per evening without risking a long overnight print!
-
----
-
-## 1. Ultra-Fast Plate Schedule (ZERO Supports — Max Plate `~2h 55m`!)
-
-| Plate | Parts on Plate | Filament | Layer / Walls / Infill | Supports | Est. Mass | Est. P2S Time |
-|---|---|---|---|---|---|---|
-| **0 (Test)** | `tolerance_coupon` | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | ~14 g | **~15 min** |
-| **1A** | `p1a_hopper_front_pla` *(Front hopper + sealed dry cam pod + side windows)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | ~105 g | **~2h 10m** |
-| **1B** | `p1c_elec_shell_rear_pla` *(Seamless 1-piece rear electronics bay + 6 mm air gap)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | ~88 g | **~1h 50m** |
-| **1C** | `p1b_base_pedestal_pla` *(38° sloped seed ramp + lower pole bulkhead)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | ~72 g | **~1h 30m** |
-| **1D** | `p1d_washable_tray_pla` *(Quick-detach slotted seed tray — slides off to wash!)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | ~44 g | **~55 min** |
-| **2** | `p2_roof_pla` + `p3_rear_door_pla` *(Flat-underside sliding roof + upper rear door)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | ~130 g | **~2h 35m** |
-| **3A** *(or 3)* | `p4` shroud + `p6` cam holder + `p8` 3-pc perch kit | Matte Black **PLA-CF** | `0.20 mm` / 4 walls / 25% Gyroid | **NONE** | ~62 g | **~1h 30m** |
-| **3B** *(or 3)* | `p5` battery sled + `p7` solar standoffs + `p9` pole bracket | Matte Black **PLA-CF** | `0.20 mm` / 4 walls / 25% Gyroid | **NONE** | ~63 g | **~1h 25m** |
-| **4** | `p10` rear door seal + `p11` cam seal + `p12` grommets + `p13` perch sleeve + `p14` base & conduit seals | **TPU 95A** (Charcoal / Orange) | `0.20 mm` / 100% gaskets, 20% perch / external spool | **NONE** | ~60 g | **~2h 35m** |
-
-> **Why this 4-way split keeps waterproofing rock-solid while slashing print times:**
-> - **Seamless Electronics Bay:** Splitting the tower front-to-back (`p1a` hopper vs `p1c` electronics box) keeps the rear electronics cavity as a **1-piece seamless shell** — zero new seams inside the electronics walls! Only the `Ø12 mm` wire pipe crosses `Y_SPLIT`, sealed tightly by TPU O-ring collar **`p14b`**.
-> - **Roof Acts as a Structural Bridge:** Sliding `p2_roof_pla` onto the continuous dovetail rails locks `p1a` and `p1c` together at the top while 4× M3 stainless bolts lock them across the middle and `p1b_base_pedestal_pla` locks them across the bottom!
-> - **55-Minute Replaceable Tray:** `p1d_washable_tray_pla` hooks onto front dovetails on `p1b` with 2× M3 screws so you can detach it in seconds to rinse wet hulls in the sink (or reprint in 55 min if chewed).
+**Goal:** **ZERO supports** and **every single individual part strictly `< 5 hours`** on your **Bambu Lab P2S** (`0.4 mm` hardened steel nozzle, Textured PEI plate, `0.20 mm Standard` profile). Every volume below is measured directly from the exported STL meshes by `cad/export_plates.sh`, which also automatically moves older STLs & drawings into `cad/archive/<timestamp>/` so `cad/exports/` only ever contains the newest set!
 
 ---
 
-## 2. Fastener & Insert Tally (v3 Ultra-Modular)
-- **M3 × 5.7 mm Brass Heat-Set Inserts (32 total):**
-  - `p1a`: 4 camera shroud + 2 bottom base = `6`
-  - `p1c`: 4 front mid-join + 6 rear door + 2 bottom base = `12`
-  - `p1b`: 2 front tray lock + 4 lower pole bracket = `6`
-  - `p1d`: 2 front perch mount = `2`
-  - `p2`: 4 top solar standoff mounts = `4`
-  - *(+2 spare from a standard 50-pc / 100-pc pack)*
-- **M3 316 Stainless Screws:** `12× M3×10/12 mm` + `14× M3×16 mm` + `6× M3×20 mm`.
+## 1. Verified Single-Part Print Schedule (ZERO Supports — Strictly `< 5h` Each!)
+
+| Plate | Part(s) | Filament | Layer / Walls / Infill | Supports | Measured STL Vol | Est. Mass | Conservative P2S Time |
+|---|---|---|---|---|---|---|---|
+| **0 (Test)** | `tolerance_coupon` | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `27.0 cm³` | ~22 g | **~32 min** |
+| **1A** | `p1a_hopper_front_pla` *(v3.2 stepped dry cam pod, 45° keel/deflector, top-load windows, proud dovetails)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `295.1 cm³` | ~238 g | **~3h 25m–4h 40m** |
+| **1B** | `p1b_base_pedestal_pla` *(Vaulted underside, 38° seed ramp, lower pole bulkhead)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `288.7 cm³` | ~233 g | **~3h 15m–4h 35m** |
+| **1C** | `p1c_elec_shell_rear_pla` *(1-piece seamless rear electronics bay + 6 mm thermal air gap)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `246.9 cm³` | ~199 g | **~2h 45m–3h 55m** |
+| **1D** | `p1d_washable_tray_pla` *(Quick-detach slotted seed tray — slides off to wash!)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `105.1 cm³` | ~85 g | **~1h 15m–1h 45m** |
+| **2A** | `p2_roof_pla` *(Slim-eave sliding rain roof with built-in front stop + top solar pocket)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `210.9 cm³` | ~170 g | **~2h 25m–3h 25m** |
+| **2B** | `p3_rear_door_pla` *(Upper rear weatherproof service door + blind reed-switch pocket)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `90.2 cm³` | ~73 g | **~1h 05m–1h 30m** |
+| **3A** | `p4` shroud (`1h 31m`) + `p6` cam holder (`47m`) + `p8` 3-pc perch (`30m`) | Matte Black **PLA-CF** | `0.20 mm` / 4 walls / 25% Gyroid | **NONE** | `112.7 cm³` | ~99 g | **~2h 45m** |
+| **3B** | `p5` battery sled (`1h 07m`) + `p7` solar rails (`58m`) + `p9` pole bracket (`59m`) | Matte Black **PLA-CF** | `0.20 mm` / 4 walls / 25% Gyroid | **NONE** | `125.0 cm³` | ~110 g | **~3h 00m** |
+| **4** | `p10` rear seal (`15m`) + `p11` cam seal (`25m`) + `p12` grommets (`10m`) + `p13` perch grip (`43m`) + `p14` base & conduit seals (`15m`) | **TPU 95A** (Charcoal / Orange) | `0.20 mm` / 100% gaskets, 20% perch / external spool | **NONE** | `25.9 cm³` | ~28 g | **~1h 50m** |
+
+> **v3.2 Second-Pass Upgrades to `p1a_hopper_front_pla` (Upper-Front Hopper & Sealed Dry Camera Pod):**
+> - **Stepped Dry Pod Geometry:** Front `84 × 64 × 10.5 mm` bulkhead holds all 4 M3 brass inserts with `>= 5.5 mm` solid plastic surround, then steps inward to a sleek `61.2 mm` dry camera housing — adding `+25 mm` wider seed flow channels on BOTH sides while cutting `> 215 cm³` of unnecessary mass.
+> - **100% Support-Free Interior:** Both the top seed deflector AND the bottom keel pitch at `45°`; the interior vaulted ceiling stays behind the `54 × 40 mm` front gasket face so `p11_cam_gasket_tpu` seals completely flat; the `Ø12 mm` teardrop wire conduit sits dead-center on the dry pod back wall (`Z = 56 mm`) supported by a `45°` corbel arch.
+> - **Top-Loading Side Acrylic Windows:** `25 × 86 × 2.0 mm` clear acrylic strips drop straight down from the top rim behind a solid `1.4 mm` outer PLA lip with `45°` diamond apertures — zero glue, zero outer breakout, zero supports.
+> - **Proud Upward Dovetail Roof Rails:** Both `p1a` and `p1c` now project matching `+6 mm` upward dovetail rails that slide cleanly into `p2_roof_pla`'s rear-entry tracks up to a built-in front stop.
+
+---
+
+## 2. Re-Exporting & Automatic Archive Rotation
+Run `./cad/export_plates.sh` any time you edit `cad/feeder_parametric.scad`:
+- **Active newest files only:** `cad/exports/{PLA,PLA-CF,TPU,drawings}/`
+- **Previous versions archived automatically:** `cad/archive/YYYY-MM-DD_HHMMSS/`
+- **Automatic `< 5h` Gate:** Fails immediately if any exported STL exceeds 5 hours on Bambu Lab P2S.

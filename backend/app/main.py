@@ -359,53 +359,139 @@ def download_ota(filename: str, x_api_key: str = Header(default="")):
 # ============================================================================
 # USB-C DIRECT CAMERA CAPTURE & PROVISIONING (NO WI-FI ANTENNA NEEDED)
 # ============================================================================
-@app.post("/api/v1/usb-snap")
-async def usb_snap_from_esp32(
-    force: bool = False,
-    port: str = "/dev/cu.usbmodem1101",
-    device_id: str = "feeder-01",
-):
-    """Captures a live JPEG from XIAO ESP32-S3 Sense over USB-C and enforces the >= 85% match gate."""
+_USB_SERIAL_LOCK = __import__("threading").Lock()
+
+
+def _discover_esp32_usb_port(preferred_port: str = "") -> str:
+    """Auto-discovers the active ESP32-S3 USB-CDC port across unplug/replug re-enumeration."""
     import glob
+
+    try:
+        from serial.tools import list_ports
+
+        ports = list(list_ports.comports())
+        # 1. Exact Espressif USB VID (0x303A = ESP32-S3 native USB-CDC)
+        for p in ports:
+            if getattr(p, "vid", None) == 0x303A and p.device:
+                return p.device
+        # 2. Any /dev/cu.usbmodem* or /dev/ttyACM* reported by pyserial
+        for p in ports:
+            dev = getattr(p, "device", "") or ""
+            if "usbmodem" in dev or "ttyACM" in dev or "usbserial" in dev:
+                return dev
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Server lacks OS permission to access USB serial ports ({exc}). Restart server outside sandbox.",
+        )
+    except Exception:
+        pass
+
+    # 3. Direct filesystem fallback
+    try:
+        if preferred_port and os.path.exists(preferred_port):
+            return preferred_port
+        matches = sorted(glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/ttyACM*"))
+        if matches:
+            return matches[0]
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Server lacks OS permission to read USB port {preferred_port} ({exc}).",
+        )
+    except OSError:
+        pass
+
+    raise HTTPException(
+        status_code=404,
+        detail="ESP32-S3 USB port not found. Wait 2 seconds after replugging USB-C and try again.",
+    )
+
+
+def _capture_usb_jpeg_with_retry(preferred_port: str) -> bytes:
+    """Reads a single JPEG over ESP32-S3 USB-CDC safely across unplug/replug cycles."""
     import re
     import serial
 
-    if not Path(port).exists():
-        matches = sorted(glob.glob("/dev/cu.usbmodem*"))
-        if not matches:
-            raise HTTPException(status_code=404, detail="ESP32-S3 USB port not found. Plug in USB-C cable.")
-        port = matches[0]
+    last_err = "Unknown USB capture failure"
+    with _USB_SERIAL_LOCK:
+        for attempt in range(2):
+            port = _discover_esp32_usb_port(preferred_port)
+            raw = b""
+            ser = None
+            try:
+                ser = serial.Serial()
+                ser.port = port
+                ser.baudrate = 115200
+                ser.timeout = 0.35
+                ser.write_timeout = 2.0
+                ser.dsrdtr = False
+                ser.rtscts = False
+                ser.dtr = False
+                ser.rts = False
+                ser.open()
 
-    raw = b""
-    try:
-        with serial.Serial(port, 115200, timeout=0.5) as ser:
-            ser.reset_input_buffer()
-            ser.write(b"SNAP_USB\n")
-            ser.flush()
-            t0 = time.time()
-            while time.time() - t0 < 12.0:
-                chunk = ser.read(4096)
-                if chunk:
-                    raw += chunk
-                    if b"<<JPG_END>>" in raw or b"<<JPG_ERR:" in raw:
-                        break
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"USB serial capture error: {exc}")
+                # Let USB-CDC settle after fresh replug and clear stale boot logs
+                time.sleep(0.18 if attempt == 0 else 0.45)
+                ser.reset_input_buffer()
+                ser.write(b"\nSNAP_USB\n")
+                ser.flush()
 
-    if b"<<JPG_ERR:" in raw:
-        raise HTTPException(status_code=500, detail=raw.decode("utf-8", "replace"))
+                t0 = time.time()
+                while time.time() - t0 < 10.0:
+                    chunk = ser.read(4096)
+                    if chunk:
+                        raw += chunk
+                        if b"<<JPG_END>>" in raw or b"<<JPG_ERR:" in raw:
+                            break
+            except PermissionError as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"OS denied USB port access on {port}: {exc}",
+                )
+            except Exception as exc:
+                last_err = f"USB serial error on {port}: {exc}"
+                time.sleep(0.8)
+                continue
+            finally:
+                if ser is not None:
+                    try:
+                        ser.close()
+                    except Exception:
+                        pass
 
-    m = re.search(rb"<<JPG_START:(\d+)>>", raw)
-    if not m:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Did not receive JPEG header from ESP32 (got {len(raw)} bytes). Tap RESET on board and retry.",
-        )
-    expected_len = int(m.group(1))
-    start_idx = m.end()
-    img_bytes = raw[start_idx : start_idx + expected_len]
-    if len(img_bytes) < 500:
-        raise HTTPException(status_code=500, detail=f"Truncated JPEG ({len(img_bytes)}/{expected_len} bytes)")
+            if b"<<JPG_ERR:" in raw:
+                raise HTTPException(status_code=502, detail=raw.decode("utf-8", "replace"))
+
+            m = re.search(rb"<<JPG_START:(\d+)>>", raw)
+            if not m:
+                last_err = (
+                    f"ESP32 on {port} did not return JPEG header (got {len(raw)} bytes). "
+                    "Wait 2s after plugging in or tap RESET on the board."
+                )
+                time.sleep(0.8)
+                continue
+
+            expected_len = int(m.group(1))
+            start_idx = m.end()
+            img_bytes = raw[start_idx : start_idx + expected_len]
+            if len(img_bytes) < 500:
+                last_err = f"Truncated JPEG ({len(img_bytes)}/{expected_len} bytes) on {port}"
+                time.sleep(0.6)
+                continue
+            return img_bytes
+
+    raise HTTPException(status_code=502, detail=last_err)
+
+
+@app.post("/api/v1/usb-snap")
+async def usb_snap_from_esp32(
+    force: bool = False,
+    port: str = "",
+    device_id: str = "feeder-01",
+):
+    """Captures a live JPEG from XIAO ESP32-S3 Sense over USB-C and enforces the >= 85% match gate."""
+    img_bytes = _capture_usb_jpeg_with_retry(port)
 
     now = int(time.time())
     sighting_id = uuid.uuid4().hex[:12]
@@ -538,15 +624,9 @@ class UsbProvisionPayload(BaseModel):
 
 @app.post("/api/v1/usb-provision")
 def usb_provision_esp32(body: UsbProvisionPayload):
-    import glob
     import serial
 
-    port = body.port
-    if not Path(port).exists():
-        matches = sorted(glob.glob("/dev/cu.usbmodem*"))
-        if not matches:
-            raise HTTPException(status_code=404, detail="ESP32-S3 USB port not found. Plug in USB-C cable.")
-        port = matches[0]
+    port = _discover_esp32_usb_port(body.port)
 
     payload = json.dumps(
         {
@@ -560,23 +640,39 @@ def usb_provision_esp32(body: UsbProvisionPayload):
     )
 
     try:
-        with serial.Serial(port, 115200, timeout=0.5) as ser:
-            ser.write(("PROV:" + payload + "\n").encode("utf-8"))
-            ser.flush()
-            t0 = time.time()
-            chunks = []
-            while time.time() - t0 < 16.0:
-                data = ser.read(512)
-                if data:
-                    text = data.decode("utf-8", "replace")
-                    chunks.append(text)
-                    joined = "".join(chunks)
-                    if "CONNECTED!" in joined or "WIFI_FAIL" in joined or "AUTH_FAIL" in joined:
-                        time.sleep(0.5)
-                        chunks.append(ser.read(512).decode("utf-8", "replace"))
-                        break
-            log_text = "".join(chunks).strip()
-            return {"status": "done", "port": port, "log": log_text or "Sent! Check feeder IP."}
+        with _USB_SERIAL_LOCK:
+            ser = serial.Serial()
+            ser.port = port
+            ser.baudrate = 115200
+            ser.timeout = 0.5
+            ser.dsrdtr = False
+            ser.rtscts = False
+            ser.dtr = False
+            ser.rts = False
+            ser.open()
+            try:
+                time.sleep(0.18)
+                ser.reset_input_buffer()
+                ser.write(("PROV:" + payload + "\n").encode("utf-8"))
+                ser.flush()
+                t0 = time.time()
+                chunks = []
+                while time.time() - t0 < 16.0:
+                    data = ser.read(512)
+                    if data:
+                        text = data.decode("utf-8", "replace")
+                        chunks.append(text)
+                        joined = "".join(chunks)
+                        if "CONNECTED!" in joined or "WIFI_FAIL" in joined or "AUTH_FAIL" in joined:
+                            time.sleep(0.5)
+                            chunks.append(ser.read(512).decode("utf-8", "replace"))
+                            break
+                log_text = "".join(chunks).strip()
+                return {"status": "done", "port": port, "log": log_text or "Sent! Check feeder IP."}
+            finally:
+                ser.close()
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"USB serial error: {exc}")
 

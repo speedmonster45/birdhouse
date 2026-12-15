@@ -21,32 +21,32 @@ const PARTS_META = [
   // --- PLA (Matte Ivory) ---
   {
     id: "P1A", name: "Upper-Front Hopper & Sealed Dry Camera Pod", category: "PLA",
-    spec: "Matte Ivory PLA · ~2h 10m (P2S)", explode: [0, 2.2, 2.2],
-    purpose: "Stores black-oil sunflower seeds while walling off the upper front dry camera bay behind a 45° seed deflector and solid Ø18.5 mm wire conduit pipe."
+    spec: "Matte Ivory PLA · <4h 35m (P2S, Zero Supports)", explode: [0, 2.2, 2.2],
+    purpose: "Stepped sealed dry camera pod (84×64 mm front flange stepping to 61 mm housing for +25 mm wider seed channels), 45° seed deflector & bottom keel, teardrop wire conduit, and top-loading acrylic window tracks."
   },
   {
     id: "P1C", name: "Seamless Rear Electronics Box + 6 mm Air Gap", category: "PLA",
-    spec: "Matte Ivory PLA · ~1h 50m (P2S)", explode: [0, 2.2, -4.5],
-    purpose: "1-piece seamless rear cavity isolating the battery and charger from rain and midday heat via a 6 mm vertical thermal air-gap barrier."
+    spec: "Matte Ivory PLA · <3h 45m (P2S, Zero Supports)", explode: [0, 2.2, -4.5],
+    purpose: "1-piece seamless rear cavity isolating the battery and charger from rain and midday heat via a 6 mm vertical thermal air-gap barrier and proud top dovetail roof rails."
   },
   {
     id: "P1B", name: "Lower Base Pedestal & 38° Seed Ramp", category: "PLA",
-    spec: "Matte Ivory PLA · ~1h 30m (P2S)", explode: [0, -5.2, 0],
-    purpose: "Structural lower base with an internal 38° gravity chute that empties 100% of seeds forward and anchors the rear pole bracket strictly below the service door."
+    spec: "Matte Ivory PLA · <4h 35m (P2S, Zero Supports)", explode: [0, -5.2, 0],
+    purpose: "Weight-optimized vaulted lower base with an internal 38° gravity chute that empties 100% of seeds forward and anchors the rear pole bracket strictly below the service door."
   },
   {
     id: "P1D", name: "Quick-Detach Washable Seed Tray", category: "PLA",
-    spec: "Matte Ivory PLA · ~55m (P2S)", explode: [0, -5.2, 8.8],
+    spec: "Matte Ivory PLA · ~1h 45m (P2S, Zero Supports)", explode: [0, -5.2, 8.8],
     purpose: "Slotted storm-drainage feeding basin with rear dovetail hooks and reinforced corner M3 bosses — detaches in seconds for sink washing."
   },
   {
-    id: "P2", name: "Flat-Underside Sliding Rain Roof", category: "PLA",
-    spec: "Matte Ivory PLA · ~1h 50m (P2S)", explode: [0, 11.0, 0],
-    purpose: "Bridges P1A and P1C on captive dovetail rails for tool-free top seed refills; 8° watershed crown + underside drip-break groove shed heavy rain."
+    id: "P2", name: "Slim-Eave Sliding Rain Roof", category: "PLA",
+    spec: "Matte Ivory PLA · <3h 45m (P2S, Zero Supports)", explode: [0, 11.0, 0],
+    purpose: "Bridges P1A and P1C on captive dovetail tracks with a built-in front stop for tool-free top seed refills; slim eaves + underside drip-break groove shed heavy rain."
   },
   {
     id: "P3", name: "Upper Rear Weatherproof Service Door", category: "PLA",
-    spec: "Matte Ivory PLA · ~45m (P2S)", explode: [0, 2.2, -16.5],
+    spec: "Matte Ivory PLA · ~1h 30m (P2S, Zero Supports)", explode: [0, 2.2, -16.5],
     purpose: "Clamps against the P10 TPU gasket via 6 M3 stainless screws; features a blind 1.8 mm internal pocket for magnet-triggered BLE pairing with zero holes."
   },
 

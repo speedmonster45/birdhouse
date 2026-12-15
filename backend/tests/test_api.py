@@ -140,3 +140,16 @@ def test_ota_battery_guard_and_variant_matching(tmp_path, monkeypatch):
     # Already up-to-date firmware returns None
     assert _resolve_ota_url("1.2.0-xmas", "http://avianlens.local:8000", battery_mv=4100) is None
 
+
+def test_usb_snap_returns_clean_json_when_unplugged(monkeypatch):
+    # Simulate unplugged ESP32-S3 -> must return JSON 404, NEVER plain-text 500 Internal Server Error
+    monkeypatch.setattr(main_mod, "_discover_esp32_usb_port", lambda preferred="": (_ for _ in ()).throw(
+        main_mod.HTTPException(status_code=404, detail="ESP32-S3 USB port not found.")
+    ))
+    r = client.post("/api/v1/usb-snap")
+    assert r.status_code == 404
+    body = r.json()
+    assert "detail" in body
+    assert "USB port not found" in body["detail"]
+
+
