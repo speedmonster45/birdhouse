@@ -86,7 +86,7 @@ struct DevABLabView: View {
 
     private func abSwitchboardSection(palette p: SanctuaryPalette) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Flip any experiment between Variant A and Variant B live. Changes apply immediately across Feed, Sightings, 3D CAD, and Apple Watch.")
+            Text("Release \(AppVersion.displayLabel) · Flip any experiment between Variant A and Variant B live. Changes apply immediately across Feed, Sightings, 3D CAD, and Apple Watch.")
                 .font(.system(size: 12))
                 .foregroundColor(p.inkSoft)
 
