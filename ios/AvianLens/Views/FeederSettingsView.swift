@@ -5,6 +5,7 @@ struct FeederSettingsView: View {
     @EnvironmentObject var networkGuard: LocalNetworkGuard
     @EnvironmentObject var flags: FeatureFlagStore
     @EnvironmentObject var auth: AuthManager
+    @EnvironmentObject var pushManager: PushNotificationManager
     @EnvironmentObject var store: AvianLensStore
 
     @State private var cooldownText: String = "30"
@@ -272,6 +273,9 @@ struct FeederSettingsView: View {
                                 Text(mode.label).tag(mode)
                             }
                         }
+                        .onChange(of: theme.schedule) { _, newMode in
+                            Task { await store.pushPreferencesPatch(["theme_mode": newMode.rawValue]) }
+                        }
                         .pickerStyle(.menu)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12)
@@ -397,6 +401,129 @@ struct FeederSettingsView: View {
                 .shadow(color: p.shadowColor, radius: 10, x: 0, y: 4)
                 .tourTarget(.settingsPanel)
 
+                // 3.5. Native Bird Alerts & Push Notifications (APNs)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Bird Alerts & Push Notifications")
+                                .font(SanctuaryFont.serif(19, weight: .bold))
+                                .foregroundColor(p.ink)
+                            Text("Get notified the instant a verified bird lands on your feeder, with Quiet Hours synced to your account.")
+                                .font(.system(size: 12.5))
+                                .foregroundColor(p.inkSoft)
+                        }
+                        Spacer()
+                        Image(systemName: pushManager.authorizationStatus == .authorized ? "bell.badge.fill" : "bell.slash")
+                            .font(.system(size: 22))
+                            .foregroundColor(pushManager.authorizationStatus == .authorized ? p.sageInk : p.amber)
+                    }
+
+                    HStack {
+                        Text(pushManager.lastRegistrationStatus)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(pushManager.apnsDeviceToken.isEmpty ? p.warnInk : p.sageInk)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .background(pushManager.apnsDeviceToken.isEmpty ? p.warnBg : p.sageBg)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                    Toggle(isOn: Binding(
+                        get: { pushManager.pushEnabled && pushManager.authorizationStatus == .authorized },
+                        set: { enabled in
+                            if enabled {
+                                Task {
+                                    await pushManager.requestPermissionAndRegister()
+                                    await store.pushPreferencesPatch(["push_enabled": true])
+                                }
+                            } else {
+                                pushManager.pushEnabled = false
+                                Task { await store.pushPreferencesPatch(["push_enabled": false]) }
+                            }
+                        }
+                    )) {
+                        Text("Enable Instant Bird Sighting Alerts")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(p.ink)
+                    }
+                    .tint(p.accent)
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Quiet Start")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(p.inkSoft)
+                            Picker("Quiet Start", selection: $pushManager.quietStartHour) {
+                                ForEach(0..<24, id: \.self) { hr in
+                                    Text(formatHour(hr)).tag(hr)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(p.bg)
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(p.border, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                            .onChange(of: pushManager.quietStartHour) { _, val in
+                                Task {
+                                    await store.pushPreferencesPatch(["quiet_start_hour": val])
+                                    await store.registerPushTokenEverywhere()
+                                }
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Quiet End")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(p.inkSoft)
+                            Picker("Quiet End", selection: $pushManager.quietEndHour) {
+                                ForEach(0..<24, id: \.self) { hr in
+                                    Text(formatHour(hr)).tag(hr)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(p.bg)
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(p.border, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                            .onChange(of: pushManager.quietEndHour) { _, val in
+                                Task {
+                                    await store.pushPreferencesPatch(["quiet_end_hour": val])
+                                    await store.registerPushTokenEverywhere()
+                                }
+                            }
+                        }
+                    }
+
+                    Button {
+                        Task {
+                            let msg = await pushManager.sendTestBirdAlert(
+                                accountServerURL: auth.accountServerURL,
+                                bearerToken: auth.sessionToken
+                            )
+                            store.showToast(msg)
+                        }
+                    } label: {
+                        Label("Send Test Bird Notification", systemImage: "bell.and.waves.left.and.right.fill")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .background(p.surfaceAlt)
+                            .foregroundColor(p.ink)
+                            .overlay(RoundedRectangle(cornerRadius: 11).stroke(p.border, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 11))
+                    }
+                }
+                .padding(16)
+                .background(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(p.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .shadow(color: p.shadowColor, radius: 10, x: 0, y: 4)
+
                 // 4. Separate Dev-Only Bench & Feature Flags Section (Strictly excluded in Production builds!)
                 if flags.isDebugAppBuild {
                     VStack(alignment: .leading, spacing: 12) {
@@ -485,6 +612,11 @@ struct FeederSettingsView: View {
         .sheet(isPresented: $showManualPairAlert) {
             manualLocalPairSheet(palette: p)
         }
+    }
+
+    private func formatHour(_ hr: Int) -> String {
+        let h = hr % 12 == 0 ? 12 : hr % 12
+        return "\(h):00 \(hr < 12 ? "AM" : "PM")"
     }
 
     private func devFlagToggle(_ label: String, key: String, value: Bool, palette p: SanctuaryPalette) -> some View {

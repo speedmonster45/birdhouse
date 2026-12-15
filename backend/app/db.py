@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional, Sequence
 
 DATA_DIR = Path(os.getenv("DATA_DIR", "./data"))
 IMG_DIR = DATA_DIR / "images"
@@ -16,13 +17,136 @@ for _d in (IMG_DIR, THUMB_DIR, AUDIO_DIR, OTA_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 
-def get_conn(db_path: Optional[Path] = None) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path or DB_PATH))
-    conn.row_factory = sqlite3.Row
-    return conn
+def get_database_url() -> str:
+    url = os.getenv("DATABASE_URL", "").strip()
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    return url
 
 
-def _ensure_column(conn: sqlite3.Connection, table: str, column: str, col_def: str) -> None:
+def is_postgres_enabled() -> bool:
+    return get_database_url().startswith("postgresql://")
+
+
+class _PgRow(dict):
+    """Row wrapper supporting both dict['col'] and integer row[0] indexing (matching sqlite3.Row)."""
+
+    def __init__(self, columns: Sequence[str], values: Sequence[Any]) -> None:
+        super().__init__(zip(columns, values))
+        self._values = tuple(values)
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, int):
+            return self._values[key]
+        return super().__getitem__(key)
+
+
+class _PgCursorWrapper:
+    def __init__(self, raw_cursor: Any) -> None:
+        self._cur = raw_cursor
+
+    @property
+    def rowcount(self) -> int:
+        return self._cur.rowcount
+
+    def _wrap(self, row: Any) -> Any:
+        if row is None:
+            return None
+        cols = [d[0] for d in (self._cur.description or [])]
+        return _PgRow(cols, row)
+
+    def fetchone(self) -> Any:
+        return self._wrap(self._cur.fetchone())
+
+    def fetchall(self) -> list[Any]:
+        cols = [d[0] for d in (self._cur.description or [])]
+        return [_PgRow(cols, r) for r in self._cur.fetchall()]
+
+
+def _translate_sql_for_postgres(sql: str) -> str:
+    """Translates SQLite-flavored DDL/DML (? placeholders, AUTOINCREMENT) cleanly to PostgreSQL."""
+    s = sql.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+    # Convert ? placeholders to %s outside single-quoted literals
+    out: list[str] = []
+    in_single = False
+    for ch in s:
+        if ch == "'":
+            in_single = not in_single
+            out.append(ch)
+        elif ch == "?" and not in_single:
+            out.append("%s")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+class DBConnection:
+    """Unified SQLite / PostgreSQL connection context manager."""
+
+    def __init__(self, raw_conn: Any, is_pg: bool) -> None:
+        self._conn = raw_conn
+        self.is_pg = is_pg
+
+    def execute(self, sql: str, params: Sequence[Any] = ()) -> Any:
+        if self.is_pg:
+            pg_sql = _translate_sql_for_postgres(sql)
+            cur = self._conn.execute(pg_sql, tuple(params) if params else None)
+            return _PgCursorWrapper(cur)
+        return self._conn.execute(sql, tuple(params))
+
+    def executescript(self, script: str) -> None:
+        if self.is_pg:
+            pg_script = _translate_sql_for_postgres(script)
+            for stmt in [s.strip() for s in pg_script.split(";") if s.strip()]:
+                self._conn.execute(stmt)
+        else:
+            self._conn.executescript(script)
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __enter__(self) -> "DBConnection":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        try:
+            if exc_type is None:
+                self._conn.commit()
+            else:
+                self._conn.rollback()
+        finally:
+            self._conn.close()
+
+
+def get_conn(db_path: Optional[Path] = None) -> DBConnection:
+    pg_url = get_database_url()
+    if db_path is None and pg_url.startswith("postgresql://"):
+        import psycopg
+
+        raw = psycopg.connect(pg_url)
+        return DBConnection(raw, is_pg=True)
+
+    raw = sqlite3.connect(str(db_path or DB_PATH))
+    raw.row_factory = sqlite3.Row
+    return DBConnection(raw, is_pg=False)
+
+
+def ensure_column(conn: DBConnection, table: str, column: str, col_def: str) -> None:
+    if conn.is_pg:
+        row = conn.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = ? AND column_name = ?",
+            (table, column),
+        ).fetchone()
+        if not row:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+        return
+
     cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
     if column not in cols:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
@@ -84,17 +208,59 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 token TEXT PRIMARY KEY,
                 platform TEXT DEFAULT 'unknown',
                 quiet_start_hour INTEGER DEFAULT 22,
-                quiet_end_hour INTEGER DEFAULT 6
+                quiet_end_hour INTEGER DEFAULT 6,
+                user_id TEXT DEFAULT '',
+                token_type TEXT DEFAULT 'expo',
+                apns_env TEXT DEFAULT 'production',
+                updated_at INTEGER DEFAULT 0
             );
+
+            CREATE TABLE IF NOT EXISTS user_preferences (
+                user_id TEXT PRIMARY KEY,
+                theme_mode TEXT DEFAULT 'auto',
+                tour_done INTEGER DEFAULT 0,
+                showcase_enabled INTEGER DEFAULT 1,
+                min_confidence REAL DEFAULT 0.85,
+                country_iso3 TEXT DEFAULT 'USA',
+                admin1_region TEXT DEFAULT 'NC',
+                push_enabled INTEGER DEFAULT 1,
+                quiet_start_hour INTEGER DEFAULT 22,
+                quiet_end_hour INTEGER DEFAULT 6,
+                paired_feeders_json TEXT DEFAULT '[]',
+                updated_at INTEGER DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS user_life_list (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                species TEXT NOT NULL,
+                media_type TEXT DEFAULT 'photo',
+                confidence REAL DEFAULT 0.90,
+                timestamp INTEGER NOT NULL,
+                location_label TEXT DEFAULT '',
+                field_note TEXT DEFAULT '',
+                user_notes TEXT DEFAULT '',
+                image_url TEXT DEFAULT '',
+                audio_url TEXT DEFAULT '',
+                audio_duration_sec REAL DEFAULT 0.0,
+                favorite INTEGER DEFAULT 0,
+                source_device TEXT DEFAULT '',
+                updated_at INTEGER DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_user_ll_user ON user_life_list(user_id, timestamp DESC);
             """
         )
-        # Safe forward migrations for existing local databases
-        _ensure_column(conn, "sightings", "favorite", "INTEGER DEFAULT 0")
-        _ensure_column(conn, "sightings", "user_notes", "TEXT DEFAULT ''")
-        _ensure_column(conn, "sightings", "media_type", "TEXT DEFAULT 'photo'")
-        _ensure_column(conn, "sightings", "audio_path", "TEXT DEFAULT ''")
-        _ensure_column(conn, "sightings", "audio_duration_sec", "REAL DEFAULT 0.0")
-        _ensure_column(conn, "sightings", "location_label", "TEXT DEFAULT ''")
-        _ensure_column(conn, "sightings", "owner_user_id", "TEXT DEFAULT ''")
-        _ensure_column(conn, "feeder_status", "min_confidence", "REAL DEFAULT 0.85")
-        _ensure_column(conn, "feeder_status", "rejected_count", "INTEGER DEFAULT 0")
+        # Safe forward migrations for existing databases (SQLite & PostgreSQL)
+        ensure_column(conn, "sightings", "favorite", "INTEGER DEFAULT 0")
+        ensure_column(conn, "sightings", "user_notes", "TEXT DEFAULT ''")
+        ensure_column(conn, "sightings", "media_type", "TEXT DEFAULT 'photo'")
+        ensure_column(conn, "sightings", "audio_path", "TEXT DEFAULT ''")
+        ensure_column(conn, "sightings", "audio_duration_sec", "REAL DEFAULT 0.0")
+        ensure_column(conn, "sightings", "location_label", "TEXT DEFAULT ''")
+        ensure_column(conn, "sightings", "owner_user_id", "TEXT DEFAULT ''")
+        ensure_column(conn, "feeder_status", "min_confidence", "REAL DEFAULT 0.85")
+        ensure_column(conn, "feeder_status", "rejected_count", "INTEGER DEFAULT 0")
+        ensure_column(conn, "push_tokens", "user_id", "TEXT DEFAULT ''")
+        ensure_column(conn, "push_tokens", "token_type", "TEXT DEFAULT 'expo'")
+        ensure_column(conn, "push_tokens", "apns_env", "TEXT DEFAULT 'production'")
+        ensure_column(conn, "push_tokens", "updated_at", "INTEGER DEFAULT 0")

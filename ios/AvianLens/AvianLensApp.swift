@@ -1,12 +1,36 @@
 import SwiftUI
+import UIKit
+
+final class AvianLensAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        Task { @MainActor in
+            PushNotificationManager.shared.didReceiveAPNsDeviceToken(deviceToken)
+        }
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFailToRegisterForRemoteNotificationsWithError error: Error
+    ) {
+        Task { @MainActor in
+            PushNotificationManager.shared.didFailToRegisterForRemoteNotifications(error)
+        }
+    }
+}
 
 @main
 struct AvianLensApp: App {
+    @UIApplicationDelegateAdaptor(AvianLensAppDelegate.self) var appDelegate
+
     @StateObject private var theme = ThemeManager()
     @StateObject private var networkGuard: LocalNetworkGuard
     @StateObject private var audioService: BirdAudioRecorderService
     @StateObject private var flags: FeatureFlagStore
     @StateObject private var auth: AuthManager
+    @StateObject private var pushManager = PushNotificationManager.shared
     @StateObject private var store: AvianLensStore
 
     init() {
@@ -34,9 +58,21 @@ struct AvianLensApp: App {
                 .environmentObject(audioService)
                 .environmentObject(flags)
                 .environmentObject(auth)
+                .environmentObject(pushManager)
                 .environmentObject(store)
                 .preferredColorScheme(theme.preferredColorScheme)
                 .task {
+                    store.attachThemeManager(theme)
+                    pushManager.onTokenUpdated = { _ in
+                        Task { await store.registerPushTokenEverywhere() }
+                    }
+                    auth.onSessionBecameActive = {
+                        Task {
+                            await store.syncCloudAccountState()
+                            await store.registerPushTokenEverywhere()
+                        }
+                    }
+                    await pushManager.refreshAuthorizationStatus()
                     await auth.refreshSession()
                     await store.refreshAll(isInitial: true)
                 }

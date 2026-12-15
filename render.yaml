@@ -32,6 +32,20 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: APPLE_BUNDLE_ID
+        value: com.nathangillespie.avianlens.s3
+      - key: APPLE_WEB_SERVICE_ID
+        sync: false
+      - key: APNS_KEY_ID
+        sync: false
+      - key: APNS_TEAM_ID
+        sync: false
+      - key: APNS_BUNDLE_ID
+        value: com.nathangillespie.avianlens.s3
+      - key: APNS_PRIVATE_KEY
+        sync: false
       - key: FEEDER_API_KEY
         generateValue: true
 

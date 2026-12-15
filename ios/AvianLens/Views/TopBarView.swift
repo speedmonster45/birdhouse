@@ -98,6 +98,7 @@ struct TopBarView: View {
                     // Day / Night Cycle Toggle
                     Button {
                         theme.toggleManualTheme()
+                        Task { await store.pushPreferencesPatch(["theme_mode": theme.schedule.rawValue]) }
                     } label: {
                         Text(theme.isNightActive ? "☀️" : "🌙")
                             .font(.system(size: 14))

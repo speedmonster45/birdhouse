@@ -20,16 +20,19 @@ from pydantic import BaseModel
 from app.auth import (
     SESSION_COOKIE_NAME,
     SESSION_TTL_SEC,
+    build_apple_web_authorize_url,
     build_google_authorize_url,
     complete_google_oauth_callback,
     extract_session_token,
     get_current_user,
     get_google_client_id,
     init_auth_tables,
+    is_apple_web_sso_configured,
     is_google_sso_configured,
     login_with_email,
     revoke_session,
     signup_with_email,
+    verify_apple_identity_token,
     verify_google_id_token,
 )
 from app.classifier import (
@@ -38,7 +41,7 @@ from app.classifier import (
     analyze_with_llm,
     hamming_distance_hex,
 )
-from app.db import AUDIO_DIR, IMG_DIR, OTA_DIR, THUMB_DIR, get_conn, init_db
+from app.db import AUDIO_DIR, IMG_DIR, OTA_DIR, THUMB_DIR, get_conn, init_db, is_postgres_enabled
 from app.experiments import (
     APP_ENV,
     EXPERIMENTS,
@@ -50,6 +53,7 @@ from app.experiments import (
     track_visitor,
 )
 from app.feature_flags import get_all_flags_payload, get_flag, set_dev_override
+from app.push import is_apns_configured, send_apns_push
 
 load_dotenv()
 
@@ -167,15 +171,26 @@ async def send_bird_push(
     field_note: str,
     sighting_id: str,
     base_url: str,
+    user_id: Optional[str] = None,
 ) -> bool:
     now_hour = time.localtime().tm_hour
     with get_conn() as conn:
-        tokens = conn.execute(
-            "SELECT token, quiet_start_hour, quiet_end_hour FROM push_tokens"
-        ).fetchall()
+        if user_id:
+            tokens = conn.execute(
+                "SELECT token, platform, quiet_start_hour, quiet_end_hour, token_type, apns_env FROM push_tokens WHERE user_id=? OR user_id=''",
+                (user_id,),
+            ).fetchall()
+        else:
+            tokens = conn.execute(
+                "SELECT token, platform, quiet_start_hour, quiet_end_hour, token_type, apns_env FROM push_tokens"
+            ).fetchall()
 
     thumb_url = f"{base_url}/thumbs/{sighting_id}.jpg"
-    messages = []
+    title = f"Bird Spotted: {species}"
+    body = f"{int(confidence * 100)}% match • {field_note}"
+    expo_messages = []
+    any_sent = False
+
     for row in tokens:
         q_start, q_end = row["quiet_start_hour"], row["quiet_end_hour"]
         in_quiet = (
@@ -185,33 +200,52 @@ async def send_bird_push(
         )
         if in_quiet:
             continue
-        messages.append(
-            {
-                "to": row["token"],
-                "sound": "default",
-                "priority": "high",
-                "mutableContent": True,
-                "title": f"Bird Spotted: {species}",
-                "body": f"{int(confidence * 100)}% match • {field_note}",
-                "richContent": {"image": thumb_url},
-                "data": {
+
+        token_type = (row["token_type"] or "expo").lower()
+        if token_type == "apns":
+            ok, _ = await send_apns_push(
+                device_token=row["token"],
+                title=title,
+                body=body,
+                apns_env=row["apns_env"] or "production",
+                custom_data={
                     "type": "bird_sighting",
                     "sighting_id": sighting_id,
                     "species": species,
                     "image_url": thumb_url,
                 },
-            }
-        )
+            )
+            if ok:
+                any_sent = True
+        else:
+            expo_messages.append(
+                {
+                    "to": row["token"],
+                    "sound": "default",
+                    "priority": "high",
+                    "mutableContent": True,
+                    "title": title,
+                    "body": body,
+                    "richContent": {"image": thumb_url},
+                    "data": {
+                        "type": "bird_sighting",
+                        "sighting_id": sighting_id,
+                        "species": species,
+                        "image_url": thumb_url,
+                    },
+                }
+            )
 
-    if not messages:
-        return False
+    if expo_messages:
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.post("https://exp.host/--/api/v2/push/send", json=expo_messages)
+                if resp.status_code == 200:
+                    any_sent = True
+        except Exception:
+            pass
 
-    try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.post("https://exp.host/--/api/v2/push/send", json=messages)
-            return resp.status_code == 200
-    except Exception:
-        return False
+    return any_sent
 
 
 # ============================================================================
@@ -229,10 +263,13 @@ def web_app_dashboard():
 def health():
     return {
         "status": "ok",
-        "version": "1.4.0",
+        "version": "1.5.0",
         "env": APP_ENV,
+        "database_engine": "postgresql" if is_postgres_enabled() else "sqlite",
         "min_confidence": DEFAULT_MIN_CONFIDENCE,
         "google_sso_configured": is_google_sso_configured(),
+        "apple_sso_enabled": True,
+        "apns_configured": is_apns_configured(),
         "flags": get_all_flags_payload("web")["flags"],
     }
 
@@ -278,11 +315,18 @@ def _set_session_cookie(response: Response, token: str) -> None:
 
 @app.get("/api/v1/auth/config")
 def auth_config():
+    providers = ["email", "apple"]
+    if is_google_sso_configured():
+        providers.append("google")
     return {
         "enabled": get_flag("google_sso_auth"),
         "google_enabled": is_google_sso_configured(),
         "google_client_id": get_google_client_id() if is_google_sso_configured() else "",
-        "providers": ["email", "google"] if is_google_sso_configured() else ["email"],
+        "apple_enabled": True,
+        "apple_web_enabled": is_apple_web_sso_configured(),
+        "apns_enabled": is_apns_configured(),
+        "database_engine": "postgresql" if is_postgres_enabled() else "sqlite",
+        "providers": providers,
         "env": APP_ENV,
     }
 
@@ -371,6 +415,280 @@ async def auth_google_id_token(body: GoogleIdTokenPayload, response: Response):
     user, token = await verify_google_id_token(body.id_token, device_label=body.device_label)
     _set_session_cookie(response, token)
     return {"status": "ok", "user": user, "token": token}
+
+
+class AppleSignInPayload(BaseModel):
+    identity_token: str
+    full_name: str = ""
+    email: str = ""
+    device_label: str = "ios_apple_sso"
+
+
+@app.post("/api/v1/auth/apple")
+async def auth_apple_native(body: AppleSignInPayload, response: Response):
+    """Native Sign in with Apple (ASAuthorizationAppleIDCredential identityToken -> verified session)."""
+    user, token = await verify_apple_identity_token(
+        identity_token=body.identity_token,
+        full_name=body.full_name,
+        email_hint=body.email,
+        device_label=body.device_label,
+    )
+    _set_session_cookie(response, token)
+    return {"status": "ok", "user": user, "token": token}
+
+
+@app.get("/api/v1/auth/apple/start")
+def auth_apple_web_start(request: Request):
+    url = build_apple_web_authorize_url(request)
+    return RedirectResponse(url=url, status_code=302)
+
+
+@app.post("/api/v1/auth/apple/callback")
+async def auth_apple_web_callback(request: Request):
+    form = await request.form()
+    id_token = str(form.get("id_token") or "").strip()
+    if not id_token:
+        raise HTTPException(status_code=400, detail="Missing Apple identity token in callback.")
+    user, token = await verify_apple_identity_token(identity_token=id_token, device_label="web_apple_sso")
+    resp = RedirectResponse(url="/?auth=apple_ok", status_code=302)
+    _set_session_cookie(resp, token)
+    return resp
+
+
+# ============================================================================
+# CROSS-DEVICE USER PREFERENCES & USER LIFE LIST SYNC (WEB PROD <-> IPHONE)
+# ============================================================================
+def _require_user(request: Request) -> dict:
+    user = get_current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in required to sync preferences and Life List.")
+    return user
+
+
+def _default_user_preferences(user_id: str) -> dict:
+    return {
+        "user_id": user_id,
+        "theme_mode": "auto",
+        "tour_done": False,
+        "showcase_enabled": True,
+        "min_confidence": DEFAULT_MIN_CONFIDENCE,
+        "country_iso3": "USA",
+        "admin1_region": "NC",
+        "push_enabled": True,
+        "quiet_start_hour": 22,
+        "quiet_end_hour": 6,
+        "paired_feeders": [],
+        "updated_at": 0,
+    }
+
+
+def _row_to_prefs(row) -> dict:
+    try:
+        paired = json.loads(row["paired_feeders_json"] or "[]")
+    except Exception:
+        paired = []
+    return {
+        "user_id": row["user_id"],
+        "theme_mode": row["theme_mode"] or "auto",
+        "tour_done": bool(row["tour_done"]),
+        "showcase_enabled": bool(row["showcase_enabled"]),
+        "min_confidence": float(row["min_confidence"] if row["min_confidence"] is not None else DEFAULT_MIN_CONFIDENCE),
+        "country_iso3": row["country_iso3"] or "USA",
+        "admin1_region": row["admin1_region"] or "NC",
+        "push_enabled": bool(row["push_enabled"]),
+        "quiet_start_hour": int(row["quiet_start_hour"] if row["quiet_start_hour"] is not None else 22),
+        "quiet_end_hour": int(row["quiet_end_hour"] if row["quiet_end_hour"] is not None else 6),
+        "paired_feeders": paired if isinstance(paired, list) else [],
+        "updated_at": int(row["updated_at"] or 0),
+    }
+
+
+@app.get("/api/v1/user/preferences")
+def get_user_preferences(request: Request):
+    user = _require_user(request)
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM user_preferences WHERE user_id=?", (user["id"],)).fetchone()
+    return _row_to_prefs(row) if row else _default_user_preferences(user["id"])
+
+
+class UserPreferencesUpdate(BaseModel):
+    theme_mode: Optional[str] = None
+    tour_done: Optional[bool] = None
+    showcase_enabled: Optional[bool] = None
+    min_confidence: Optional[float] = None
+    country_iso3: Optional[str] = None
+    admin1_region: Optional[str] = None
+    push_enabled: Optional[bool] = None
+    quiet_start_hour: Optional[int] = None
+    quiet_end_hour: Optional[int] = None
+    paired_feeders: Optional[list[dict]] = None
+
+
+@app.patch("/api/v1/user/preferences")
+def patch_user_preferences(request: Request, body: UserPreferencesUpdate):
+    user = _require_user(request)
+    uid = user["id"]
+    now = int(time.time())
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM user_preferences WHERE user_id=?", (uid,)).fetchone()
+        cur = _row_to_prefs(row) if row else _default_user_preferences(uid)
+
+        theme_mode = body.theme_mode if body.theme_mode in ("auto", "light", "dark") else cur["theme_mode"]
+        tour_done = int(body.tour_done) if body.tour_done is not None else int(cur["tour_done"])
+        showcase_enabled = int(body.showcase_enabled) if body.showcase_enabled is not None else int(cur["showcase_enabled"])
+        min_conf = max(0.50, min(0.99, float(body.min_confidence))) if body.min_confidence is not None else cur["min_confidence"]
+        country = body.country_iso3.upper()[:3] if body.country_iso3 else cur["country_iso3"]
+        region = body.admin1_region.upper()[:8] if body.admin1_region else cur["admin1_region"]
+        push_enabled = int(body.push_enabled) if body.push_enabled is not None else int(cur["push_enabled"])
+        q_start = max(0, min(23, int(body.quiet_start_hour))) if body.quiet_start_hour is not None else cur["quiet_start_hour"]
+        q_end = max(0, min(23, int(body.quiet_end_hour))) if body.quiet_end_hour is not None else cur["quiet_end_hour"]
+        paired_json = json.dumps(body.paired_feeders) if body.paired_feeders is not None else json.dumps(cur["paired_feeders"])
+
+        conn.execute(
+            """
+            INSERT INTO user_preferences(
+                user_id, theme_mode, tour_done, showcase_enabled, min_confidence,
+                country_iso3, admin1_region, push_enabled, quiet_start_hour, quiet_end_hour,
+                paired_feeders_json, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                theme_mode=excluded.theme_mode,
+                tour_done=excluded.tour_done,
+                showcase_enabled=excluded.showcase_enabled,
+                min_confidence=excluded.min_confidence,
+                country_iso3=excluded.country_iso3,
+                admin1_region=excluded.admin1_region,
+                push_enabled=excluded.push_enabled,
+                quiet_start_hour=excluded.quiet_start_hour,
+                quiet_end_hour=excluded.quiet_end_hour,
+                paired_feeders_json=excluded.paired_feeders_json,
+                updated_at=excluded.updated_at
+            """,
+            (uid, theme_mode, tour_done, showcase_enabled, min_conf, country, region, push_enabled, q_start, q_end, paired_json, now),
+        )
+        # Keep this user's push token quiet hours synchronized too
+        conn.execute(
+            "UPDATE push_tokens SET quiet_start_hour=?, quiet_end_hour=?, updated_at=? WHERE user_id=?",
+            (q_start, q_end, now, uid),
+        )
+        updated = conn.execute("SELECT * FROM user_preferences WHERE user_id=?", (uid,)).fetchone()
+    return _row_to_prefs(updated)
+
+
+class UserLifeListEntryPayload(BaseModel):
+    id: Optional[str] = None
+    species: str
+    media_type: str = "photo"
+    confidence: float = 0.90
+    timestamp: Optional[int] = None
+    location_label: str = ""
+    field_note: str = ""
+    user_notes: str = ""
+    image_url: str = ""
+    audio_url: str = ""
+    audio_duration_sec: float = 0.0
+    favorite: bool = False
+    source_device: str = "iphone"
+
+
+class UserLifeListBatchPayload(BaseModel):
+    entries: list[UserLifeListEntryPayload]
+
+
+@app.get("/api/v1/user/life-list")
+def get_user_life_list(request: Request):
+    user = _require_user(request)
+    uid = user["id"]
+    with get_conn() as conn:
+        entries = conn.execute(
+            "SELECT * FROM user_life_list WHERE user_id=? ORDER BY timestamp DESC",
+            (uid,),
+        ).fetchall()
+        summary = conn.execute(
+            """
+            SELECT species,
+                   COUNT(*) AS visits,
+                   SUM(CASE WHEN COALESCE(media_type, 'photo') = 'photo' THEN 1 ELSE 0 END) AS seen_count,
+                   SUM(CASE WHEN COALESCE(media_type, 'photo') = 'audio' THEN 1 ELSE 0 END) AS heard_count,
+                   MIN(timestamp) AS first_seen,
+                   MAX(timestamp) AS last_seen,
+                   MAX(confidence) AS best_confidence,
+                   SUM(COALESCE(favorite, 0)) AS favorites
+            FROM user_life_list
+            WHERE user_id=?
+            GROUP BY species
+            ORDER BY visits DESC, last_seen DESC
+            """,
+            (uid,),
+        ).fetchall()
+    return {
+        "user_id": uid,
+        "entries": [dict(r) for r in entries],
+        "species_summary": [dict(r) for r in summary],
+    }
+
+
+@app.post("/api/v1/user/life-list")
+def upsert_user_life_list(request: Request, body: UserLifeListBatchPayload):
+    user = _require_user(request)
+    uid = user["id"]
+    now = int(time.time())
+    saved_ids: list[str] = []
+    with get_conn() as conn:
+        for item in body.entries:
+            sp = item.species.strip()
+            if not sp:
+                continue
+            eid = (item.id or f"ull-{uuid.uuid4().hex[:12]}").strip()
+            ts = int(item.timestamp or now)
+            conn.execute(
+                """
+                INSERT INTO user_life_list(
+                    id, user_id, species, media_type, confidence, timestamp,
+                    location_label, field_note, user_notes, image_url, audio_url,
+                    audio_duration_sec, favorite, source_device, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    species=excluded.species,
+                    media_type=excluded.media_type,
+                    confidence=excluded.confidence,
+                    location_label=excluded.location_label,
+                    field_note=excluded.field_note,
+                    user_notes=excluded.user_notes,
+                    image_url=COALESCE(NULLIF(excluded.image_url, ''), user_life_list.image_url),
+                    audio_url=COALESCE(NULLIF(excluded.audio_url, ''), user_life_list.audio_url),
+                    audio_duration_sec=excluded.audio_duration_sec,
+                    favorite=excluded.favorite,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    eid,
+                    uid,
+                    sp,
+                    "audio" if item.media_type == "audio" else "photo",
+                    max(0.0, min(1.0, float(item.confidence))),
+                    ts,
+                    item.location_label.strip(),
+                    item.field_note.strip(),
+                    item.user_notes.strip(),
+                    item.image_url.strip(),
+                    item.audio_url.strip(),
+                    float(item.audio_duration_sec),
+                    int(item.favorite),
+                    item.source_device.strip() or "iphone",
+                    now,
+                ),
+            )
+            saved_ids.append(eid)
+    return {"status": "synced", "count": len(saved_ids), "ids": saved_ids}
+
+
+@app.delete("/api/v1/user/life-list/{entry_id}")
+def delete_user_life_list_entry(request: Request, entry_id: str):
+    user = _require_user(request)
+    with get_conn() as conn:
+        conn.execute("DELETE FROM user_life_list WHERE id=? AND user_id=?", (entry_id, user["id"]))
+    return {"status": "deleted", "id": entry_id}
 
 
 # ============================================================================
@@ -822,13 +1140,17 @@ def promote_rejected_preview(body: PromotePreviewPayload):
     with get_conn() as conn:
         conn.execute(
             """
-            INSERT OR REPLACE INTO sightings (
+            INSERT INTO sightings (
                 id, device_id, timestamp, image_path, thumb_path, trigger_reason, distance_mm,
                 taxon_class, classifier_species, classifier_confidence, top3_json,
                 verified_species, is_bird, plumage_notes, behavior, field_note, seed_low,
                 user_corrected_species, notified, favorite, user_notes
             ) VALUES (?, ?, ?, ?, ?, 'manual_override', 220, 'aves', ?, ?, '[]', ?, 1,
                       'Manually saved from preview', 'Bench test', 'Saved manually by user.', 0, ?, 0, 0, '')
+            ON CONFLICT(id) DO UPDATE SET
+                verified_species=excluded.verified_species,
+                user_corrected_species=excluded.user_corrected_species,
+                is_bird=1
             """,
             (
                 body.sighting_id,
@@ -1660,16 +1982,64 @@ def update_device_settings(
 
 class PushTokenPayload(BaseModel):
     token: str
-    platform: str = "unknown"
+    platform: str = "ios"
+    token_type: str = "apns"  # "apns" | "expo"
+    apns_env: str = "production"  # "development" | "production"
     quiet_start_hour: int = 22
     quiet_end_hour: int = 6
 
 
 @app.post("/api/v1/push/register")
-def register_push(payload: PushTokenPayload):
+def register_push(payload: PushTokenPayload, request: Request):
+    user = get_current_user(request)
+    uid = user["id"] if user else ""
+    now = int(time.time())
+    token_type = payload.token_type if payload.token_type in ("apns", "expo") else ("expo" if payload.token.startswith("ExponentPushToken") else "apns")
+    apns_env = "development" if payload.apns_env == "development" else "production"
     with get_conn() as conn:
         conn.execute(
-            "INSERT OR REPLACE INTO push_tokens VALUES (?, ?, ?, ?)",
-            (payload.token, payload.platform, payload.quiet_start_hour, payload.quiet_end_hour),
+            """
+            INSERT INTO push_tokens(token, platform, quiet_start_hour, quiet_end_hour, user_id, token_type, apns_env, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(token) DO UPDATE SET
+                platform=excluded.platform,
+                quiet_start_hour=excluded.quiet_start_hour,
+                quiet_end_hour=excluded.quiet_end_hour,
+                user_id=COALESCE(NULLIF(excluded.user_id, ''), push_tokens.user_id),
+                token_type=excluded.token_type,
+                apns_env=excluded.apns_env,
+                updated_at=excluded.updated_at
+            """,
+            (payload.token.strip(), payload.platform, payload.quiet_start_hour, payload.quiet_end_hour, uid, token_type, apns_env, now),
         )
-    return {"status": "registered"}
+    return {"status": "registered", "token_type": token_type, "apns_env": apns_env, "apns_configured": is_apns_configured()}
+
+
+class PushTestPayload(BaseModel):
+    species: str = "Northern Cardinal"
+    confidence: float = 0.94
+    field_note: str = "Test bird alert from your AvianLens S3 feeder!"
+
+
+@app.post("/api/v1/push/test")
+async def trigger_test_push(request: Request, body: PushTestPayload = PushTestPayload()):
+    user = get_current_user(request)
+    base_url = PUBLIC_BASE_URL or str(request.base_url).rstrip("/")
+    sent = await send_bird_push(
+        species=body.species,
+        confidence=body.confidence,
+        field_note=body.field_note,
+        sighting_id="sample-cardinal",
+        base_url=base_url,
+        user_id=user["id"] if user else None,
+    )
+    return {
+        "status": "sent" if sent else "not_sent",
+        "sent": sent,
+        "apns_configured": is_apns_configured(),
+        "detail": (
+            "Push notification dispatched!"
+            if sent
+            else ("APNs key not configured on server yet (set APNS_KEY_ID, APNS_TEAM_ID, APNS_PRIVATE_KEY)." if not is_apns_configured() else "No active device token or currently in quiet hours.")
+        ),
+    }

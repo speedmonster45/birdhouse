@@ -3,9 +3,16 @@ uvicorn[standard]==0.34.0
 pillow==11.0.0
 numpy<2
 imagehash==4.3.1
-httpx==0.28.1
+httpx[http2]==0.28.1
 python-dotenv==1.0.1
 pytest==8.3.4
+
+# Persistent PostgreSQL support (used automatically when DATABASE_URL is set)
+psycopg[binary]==3.2.3
+
+# Sign in with Apple JWKS verification & APNs ES256 JWT push signing
+PyJWT==2.10.1
+cryptography==44.0.0
 
 # Fast lightweight Tier-2 classifier (Google AIY Vision Birds V1, ~4MB RAM)
 ai-edge-litert==1.0.1

@@ -29,8 +29,15 @@ final class AvianLensStore: ObservableObject {
 
     // Sanctuary Data
     @Published var remoteSightings: [Sighting] = []
+    @Published var cloudSyncedSightings: [Sighting] = []
     @Published var localFieldSightings: [Sighting] = []
     @Published var sampleSightings: [Sighting] = SampleData.makeSamples()
+
+    private weak var themeManager: ThemeManager?
+
+    func attachThemeManager(_ tm: ThemeManager) {
+        self.themeManager = tm
+    }
     @Published var analytics: AnalyticsSummary = AnalyticsSummary()
     @Published var feederStatus: FeederStatus = FeederStatus()
     @Published var hubConnected: Bool = false
@@ -74,7 +81,7 @@ final class AvianLensStore: ObservableObject {
     // MARK: - Unified Effective Sightings & Life List
 
     var totalRealSightingsCount: Int {
-        remoteSightings.count + localFieldSightings.count
+        remoteSightings.count + localFieldSightings.count + cloudSyncedSightings.count
     }
 
     var effectiveSightings: [Sighting] {
@@ -82,9 +89,9 @@ final class AvianLensStore: ObservableObject {
         if showcaseActive {
             combined.append(contentsOf: sampleSightings)
         }
-        // Merge local-only audio catches + remote hub sightings (deduped by id)
+        // Merge local-only catches + remote hub sightings + cloud-synced user Life List (deduped by id)
         var seenIds = Set<String>()
-        for s in (localFieldSightings + remoteSightings).sorted(by: { $0.timestamp > $1.timestamp }) {
+        for s in (localFieldSightings + remoteSightings + cloudSyncedSightings).sorted(by: { $0.timestamp > $1.timestamp }) {
             if seenIds.insert(s.id).inserted {
                 combined.append(s)
             }
@@ -302,6 +309,7 @@ final class AvianLensStore: ObservableObject {
         UserDefaults.standard.set(enabled, forKey: Self.showcaseKey)
         showcaseActive = enabled
         if !enabled { closeTourOnly() }
+        Task { await pushPreferencesPatch(["showcase_enabled": enabled]) }
     }
 
     func autoClearSamplesOnRealCapture() {
@@ -309,6 +317,7 @@ final class AvianLensStore: ObservableObject {
         UserDefaults.standard.set(false, forKey: Self.showcaseKey)
         showcaseActive = false
         closeTourOnly()
+        Task { await pushPreferencesPatch(["tour_done": true, "showcase_enabled": false]) }
     }
 
     func openTour(step: Int) {
@@ -336,6 +345,110 @@ final class AvianLensStore: ObservableObject {
         UserDefaults.standard.set(true, forKey: Self.tourDoneKey)
         withAnimation(.easeInOut(duration: 0.2)) {
             tourOpen = false
+        }
+        Task { await pushPreferencesPatch(["tour_done": true]) }
+    }
+
+    // MARK: - Cross-Device Cloud Sync (User Preferences + User Life List + APNs Registration)
+
+    func pushPreferencesPatch(_ patch: [String: Any]) async {
+        guard auth.isSignedIn else { return }
+        await auth.patchUserPreferences(patch)
+    }
+
+    func syncCloudAccountState() async {
+        guard auth.isSignedIn else {
+            cloudSyncedSightings = []
+            return
+        }
+
+        // 1. Pull saved user preferences (Day/Night schedule, Tour, Showcase, AI threshold, Quiet Hours)
+        if let prefs = await auth.fetchUserPreferences() {
+            if let sched = AppearanceSchedule(rawValue: prefs.themeMode) {
+                themeManager?.schedule = sched
+            }
+            if prefs.tourDone {
+                UserDefaults.standard.set(true, forKey: Self.tourDoneKey)
+            }
+            UserDefaults.standard.set(prefs.showcaseEnabled, forKey: Self.showcaseKey)
+            if totalRealSightingsCount == 0 {
+                showcaseActive = prefs.showcaseEnabled
+            }
+            minConfidencePct = (prefs.minConfidence * 100.0).rounded()
+            countryIso3 = prefs.countryIso3
+            admin1Region = prefs.admin1Region
+            PushNotificationManager.shared.pushEnabled = prefs.pushEnabled
+            PushNotificationManager.shared.quietStartHour = prefs.quietStartHour
+            PushNotificationManager.shared.quietEndHour = prefs.quietEndHour
+        }
+
+        // 2. Push any local catches / hub sightings to the user's cloud Life List
+        let toUpload = (localFieldSightings + remoteSightings).filter { !$0.isSample && $0.isBird }.map { s -> [String: Any] in
+            [
+                "id": s.id,
+                "species": s.displaySpecies,
+                "media_type": s.mediaType.rawValue,
+                "confidence": s.classifierConfidence,
+                "timestamp": Int(s.timestamp),
+                "location_label": s.locationLabel,
+                "field_note": s.fieldNote,
+                "user_notes": s.userNotes,
+                "image_url": s.imagePath.hasPrefix("http") ? s.imagePath : "",
+                "audio_url": s.audioPath.hasPrefix("http") ? s.audioPath : "",
+                "audio_duration_sec": s.audioDurationSec,
+                "favorite": s.favorite,
+                "source_device": s.deviceId
+            ]
+        }
+        if !toUpload.isEmpty {
+            await auth.upsertUserLifeListEntries(toUpload)
+        }
+
+        // 3. Pull merged user Life List entries from cloud (created on Web Prod or another iPhone!)
+        let cloudEntries = await auth.fetchUserLifeList()
+        self.cloudSyncedSightings = cloudEntries.map { dto in
+            Sighting(
+                id: dto.id,
+                deviceId: dto.sourceDevice,
+                timestamp: dto.timestamp,
+                imagePath: dto.imageUrl,
+                thumbPath: nil,
+                triggerReason: dto.mediaType == "audio" ? "audio_field_catch" : "cloud_sync",
+                distanceMm: 0,
+                classifierSpecies: dto.species,
+                classifierConfidence: dto.confidence,
+                top3Json: nil,
+                verifiedSpecies: dto.species,
+                isBird: true,
+                plumageNotes: dto.locationLabel.isEmpty ? "Synced across devices" : "Synced • \(dto.locationLabel)",
+                behavior: dto.mediaType == "audio" ? "Bird Song Catch" : "Synced Sighting",
+                fieldNote: dto.fieldNote,
+                seedLow: false,
+                userCorrectedSpecies: nil,
+                favorite: dto.favorite,
+                userNotes: dto.userNotes,
+                mediaType: dto.mediaType == "audio" ? .audio : .photo,
+                audioPath: dto.audioUrl,
+                audioDurationSec: dto.audioDurationSec,
+                locationLabel: dto.locationLabel,
+                isSample: false,
+                isLocalOnly: false,
+                localAudioFilename: nil
+            )
+        }
+        if !self.cloudSyncedSightings.isEmpty && showcaseActive {
+            showcaseActive = false
+        }
+    }
+
+    func registerPushTokenEverywhere() async {
+        let pm = PushNotificationManager.shared
+        guard !pm.apnsDeviceToken.isEmpty else { return }
+        // Register on Prod Account Server
+        await pm.registerTokenWithServer(baseURL: auth.accountServerURL, bearerToken: auth.sessionToken)
+        // Also register on Local Home Hub when on Wi-Fi so backyard feeder triggers APNs directly!
+        if networkGuard.isOnWiFi, let local = try? LocalNetworkGuard.validateLocalHubURL(networkGuard.activeHubURL) {
+            await pm.registerTokenWithServer(baseURL: local.absoluteString, bearerToken: auth.sessionToken)
         }
     }
 
@@ -537,6 +650,7 @@ final class AvianLensStore: ObservableObject {
         localFieldSightings.insert(entry, at: 0)
         saveLocalFieldSightings()
         autoClearSamplesOnRealCapture()
+        Task { await syncCloudAccountState() }
         showToast("Added \(finalSpecies) photo to your Life List!")
     }
 
@@ -761,6 +875,7 @@ final class AvianLensStore: ObservableObject {
         localFieldSightings.insert(newSighting, at: 0)
         saveLocalFieldSightings()
         autoClearSamplesOnRealCapture()
+        Task { await syncCloudAccountState() }
         showToast("Added \(finalSpecies) song to your Life List! (Will sync on Home Wi-Fi)")
     }
 

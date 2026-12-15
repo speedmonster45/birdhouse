@@ -1,6 +1,7 @@
 import SwiftUI
+import AuthenticationServices
 
-/// Cross-Platform Account & Google SSO Sheet (Shared between Web Prod & iPhone App)
+/// Cross-Platform Account, Sign in with Apple & Google SSO Sheet (Shared between Web Prod & iPhone App)
 struct AccountSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var theme: ThemeManager
@@ -59,7 +60,7 @@ struct AccountSheet: View {
                                         .foregroundColor(p.inkSoft)
                                 }
                                 Spacer()
-                                Text(user.authProvider == "google" ? "Google SSO" : "Email")
+                                Text(user.authProvider == "google" ? "Google SSO" : (user.authProvider == "apple" ? "Apple ID" : "Email"))
                                     .font(.system(size: 11, weight: .bold))
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 4)
@@ -70,9 +71,24 @@ struct AccountSheet: View {
 
                             Divider().overlay(p.border)
 
-                            Text("Account Server: \(auth.accountServerURL)")
+                            Text("Account Server: \(auth.accountServerURL) (\(auth.serverDatabaseEngine.uppercased()))")
                                 .font(.system(size: 12))
                                 .foregroundColor(p.inkSoft)
+
+                            Button {
+                                Task {
+                                    await store.syncCloudAccountState()
+                                    store.showToast("Synced preferences & Life List!")
+                                }
+                            } label: {
+                                Label("Sync Preferences & Life List Now", systemImage: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .background(p.sageBg)
+                                    .foregroundColor(p.sageInk)
+                                    .clipShape(RoundedRectangle(cornerRadius: 11))
+                            }
 
                             Button {
                                 Task {
@@ -95,8 +111,24 @@ struct AccountSheet: View {
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                     } else {
                         // Sign-In / Sign-Up Card
-                        VStack(alignment: .leading, spacing: 13) {
-                            // Google SSO Primary Button
+                        VStack(alignment: .leading, spacing: 12) {
+                            // Native Sign in with Apple Button
+                            SignInWithAppleButton(.continue) { request in
+                                request.requestedScopes = [.fullName, .email]
+                            } onCompletion: { result in
+                                Task {
+                                    let ok = await auth.handleAppleSignIn(result: result)
+                                    if ok {
+                                        store.showToast("Signed in with Apple!")
+                                        dismiss()
+                                    }
+                                }
+                            }
+                            .signInWithAppleButtonStyle(theme.isNightActive ? .white : .black)
+                            .frame(height: 46)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                            // Google SSO Button
                             Button {
                                 auth.signInWithGoogle()
                             } label: {

@@ -13,7 +13,7 @@ from typing import Optional
 import httpx
 from fastapi import HTTPException, Request
 
-from app.db import get_conn
+from app.db import ensure_column, get_conn
 
 SESSION_COOKIE_NAME = "avianlens_session"
 SESSION_TTL_SEC = 60 * 60 * 24 * 30  # 30 days
@@ -28,6 +28,19 @@ def get_google_client_id() -> str:
 
 def get_google_client_secret() -> str:
     return os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+
+
+def get_apple_client_ids() -> list[str]:
+    """Allowed Apple audience IDs (native iOS Bundle ID + optional Apple Web Service ID)."""
+    ids = [
+        os.getenv("APPLE_BUNDLE_ID", "com.nathangillespie.avianlens.s3").strip(),
+        os.getenv("APPLE_WEB_SERVICE_ID", "").strip(),
+    ]
+    return [x for x in ids if x]
+
+
+def is_apple_web_sso_configured() -> bool:
+    return bool(os.getenv("APPLE_WEB_SERVICE_ID", "").strip())
 
 
 def _resolve_auth_base_url(request: Request) -> str:
@@ -53,6 +66,7 @@ def init_auth_tables() -> None:
                 avatar_url TEXT NOT NULL DEFAULT '',
                 password_hash TEXT NOT NULL DEFAULT '',
                 google_sub TEXT UNIQUE,
+                apple_sub TEXT UNIQUE,
                 auth_provider TEXT NOT NULL DEFAULT 'email',
                 created_at INTEGER NOT NULL,
                 last_login INTEGER NOT NULL
@@ -69,6 +83,7 @@ def init_auth_tables() -> None:
             CREATE INDEX IF NOT EXISTS idx_sessions_user ON user_sessions(user_id);
             """
         )
+        ensure_column(conn, "users", "apple_sub", "TEXT")
 
 
 def hash_password(password: str) -> str:
@@ -346,3 +361,125 @@ async def verify_google_id_token(id_token: str, device_label: str = "ios_google_
     if not sub or not email:
         raise HTTPException(status_code=400, detail="Google ID token missing sub/email.")
     return upsert_google_user(sub, email, name, picture, device_label=device_label)
+
+
+def upsert_apple_user(
+    apple_sub: str,
+    email: str = "",
+    display_name: str = "",
+    device_label: str = "ios_apple_sso",
+) -> tuple[dict, str]:
+    clean_email = email.strip().lower() if email else f"apple-{apple_sub[:12]}@privaterelay.appleid.com"
+    now = int(time.time())
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE apple_sub=? OR email=?",
+            (apple_sub, clean_email),
+        ).fetchone()
+        if row:
+            conn.execute(
+                """
+                UPDATE users
+                SET apple_sub=?,
+                    display_name=COALESCE(NULLIF(?, ''), display_name),
+                    auth_provider='apple',
+                    last_login=?
+                WHERE id=?
+                """,
+                (apple_sub, display_name.strip(), now, row["id"]),
+            )
+            uid = row["id"]
+        else:
+            uid = f"usr-{uuid.uuid4().hex[:12]}"
+            fallback_name = display_name.strip() or clean_email.split("@")[0].title()
+            conn.execute(
+                """
+                INSERT INTO users(id, email, display_name, avatar_url, password_hash, google_sub, apple_sub, auth_provider, created_at, last_login)
+                VALUES (?, ?, ?, '', '', NULL, ?, 'apple', ?, ?)
+                """,
+                (uid, clean_email, fallback_name, apple_sub, now, now),
+            )
+        final_row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+
+    token = create_session(uid, device_label=device_label)
+    return _serialize_user(final_row), token
+
+
+async def verify_apple_identity_token(
+    identity_token: str,
+    full_name: str = "",
+    email_hint: str = "",
+    device_label: str = "ios_apple_sso",
+) -> tuple[dict, str]:
+    """Cryptographically verifies an Apple Sign-In identityToken JWT against Apple's public JWKS."""
+    if not identity_token.strip():
+        raise HTTPException(status_code=400, detail="Missing Apple identity token.")
+
+    try:
+        import jwt
+        from jwt.algorithms import RSAAlgorithm
+
+        header = jwt.get_unverified_header(identity_token)
+        kid = header.get("kid")
+        if not kid:
+            raise HTTPException(status_code=401, detail="Apple identity token missing key ID.")
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            jwks_resp = await client.get("https://appleid.apple.com/auth/keys")
+            if jwks_resp.status_code != 200:
+                raise HTTPException(status_code=502, detail="Unable to fetch Apple JWKS keys.")
+            keys = jwks_resp.json().get("keys", [])
+
+        jwk = next((k for k in keys if k.get("kid") == kid), None)
+        if not jwk:
+            raise HTTPException(status_code=401, detail="Matching Apple signing key not found.")
+
+        public_key = RSAAlgorithm.from_jwk(jwk)
+        allowed_auds = get_apple_client_ids()
+        claims = jwt.decode(
+            identity_token,
+            key=public_key,
+            algorithms=["RS256"],
+            issuer="https://appleid.apple.com",
+            audience=allowed_auds,
+            options={"verify_aud": bool(allowed_auds)},
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail=f"Apple token verification failed: {exc}")
+
+    sub = str(claims.get("sub", "")).strip()
+    email = str(claims.get("email", "") or email_hint or "").strip()
+    if not sub:
+        raise HTTPException(status_code=400, detail="Apple token missing subject identifier.")
+    return upsert_apple_user(
+        apple_sub=sub,
+        email=email,
+        display_name=full_name,
+        device_label=device_label,
+    )
+
+
+def build_apple_web_authorize_url(request: Request) -> str:
+    service_id = os.getenv("APPLE_WEB_SERVICE_ID", "").strip()
+    if not service_id:
+        raise HTTPException(
+            status_code=503,
+            detail="Sign in with Apple on Web requires APPLE_WEB_SERVICE_ID (native iPhone Sign in with Apple works immediately!).",
+        )
+    state = secrets.token_urlsafe(24)
+    base = _resolve_auth_base_url(request)
+    callback_url = f"{base}/api/v1/auth/apple/callback"
+    _OAUTH_STATES[state] = {"platform": "web", "callback_url": callback_url, "created_at": time.time()}
+    params = urllib.parse.urlencode(
+        {
+            "client_id": service_id,
+            "redirect_uri": callback_url,
+            "response_type": "code id_token",
+            "response_mode": "form_post",
+            "scope": "name email",
+            "state": state,
+        }
+    )
+    return f"https://appleid.apple.com/auth/authorize?{params}"

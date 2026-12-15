@@ -191,6 +191,54 @@ def test_feature_flags_and_email_auth_and_phone_photo():
     assert ph.json()["accepted"] is True
     assert ph.json()["species"] == "Northern Cardinal"
 
+    # Cross-device User Preferences sync (GET / PATCH)
+    pref_get = client.get("/api/v1/user/preferences", headers={"Authorization": f"Bearer {token}"})
+    assert pref_get.status_code == 200
+    assert pref_get.json()["theme_mode"] == "auto"
+
+    pref_patch = client.patch(
+        "/api/v1/user/preferences",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"theme_mode": "dark", "tour_done": True, "min_confidence": 0.90, "quiet_start_hour": 21, "quiet_end_hour": 7},
+    )
+    assert pref_patch.status_code == 200
+    assert pref_patch.json()["theme_mode"] == "dark"
+    assert pref_patch.json()["tour_done"] is True
+    assert pref_patch.json()["quiet_start_hour"] == 21
+
+    # Cross-device User Life List sync (POST / GET / DELETE)
+    ll_post = client.post(
+        "/api/v1/user/life-list",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "entries": [
+                {
+                    "id": "sync-cardinal-1",
+                    "species": "Northern Cardinal",
+                    "media_type": "audio",
+                    "confidence": 0.92,
+                    "location_label": "Umstead Trail",
+                    "favorite": True,
+                }
+            ]
+        },
+    )
+    assert ll_post.status_code == 200
+    assert ll_post.json()["count"] == 1
+
+    ll_get = client.get("/api/v1/user/life-list", headers={"Authorization": f"Bearer {token}"})
+    assert ll_get.status_code == 200
+    assert any(s["species"] == "Northern Cardinal" and s["heard_count"] >= 1 for s in ll_get.json()["species_summary"])
+
+    # APNs Push Token registration
+    push_reg = client.post(
+        "/api/v1/push/register",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"token": "deadbeef1234567890", "platform": "ios", "token_type": "apns", "apns_env": "development"},
+    )
+    assert push_reg.status_code == 200
+    assert push_reg.json()["token_type"] == "apns"
+
 
 def test_audio_sighting_adds_to_lifelist_and_plays_back():
     fake_m4a = b"\x00\x00\x00\x20ftypM4A " + b"\x11" * 512

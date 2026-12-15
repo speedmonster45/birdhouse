@@ -133,8 +133,10 @@ let state = {
     authenticated: false,
     user: null,
     google_enabled: false,
+    apple_web_enabled: false,
     mode: "login"
-  }
+  },
+  userLifeEntries: []
 };
 
 async function initFlagsAndAuth() {
@@ -152,10 +154,80 @@ async function initFlagsAndAuth() {
       fetch("/api/v1/auth/me").then((r) => r.json())
     ]);
     state.auth.google_enabled = Boolean(cfg.google_enabled);
+    state.auth.apple_web_enabled = Boolean(cfg.apple_web_enabled);
     state.auth.authenticated = Boolean(me.authenticated);
     state.auth.user = me.user || null;
   } catch {}
   syncAccountButton();
+  if (state.auth.authenticated) {
+    await pullUserCloudState();
+  }
+}
+
+async function pullUserCloudState() {
+  if (!state.auth.authenticated) return;
+  try {
+    const [prefsRes, llRes] = await Promise.all([
+      fetch("/api/v1/user/preferences"),
+      fetch("/api/v1/user/life-list")
+    ]);
+    if (prefsRes.ok) {
+      const p = await prefsRes.json();
+      if (p.theme_mode) {
+        localStorage.setItem(STORAGE_THEME_MODE, p.theme_mode);
+        applyTheme();
+      }
+      if (p.tour_done) localStorage.setItem(STORAGE_TOUR_DONE, "1");
+      if (typeof p.showcase_enabled === "boolean") {
+        localStorage.setItem(STORAGE_SHOWCASE, p.showcase_enabled ? "1" : "0");
+        state.showcaseActive = p.showcase_enabled;
+        syncShowcaseUi();
+      }
+      if (p.min_confidence) {
+        const pct = Math.round(p.min_confidence * 100);
+        const slider = document.getElementById("set-min-conf");
+        const readout = document.getElementById("conf-readout");
+        if (slider) slider.value = pct;
+        if (readout) readout.textContent = pct + "%";
+      }
+      if (p.country_iso3 && document.getElementById("set-country")) {
+        document.getElementById("set-country").value = p.country_iso3;
+      }
+      if (p.admin1_region && document.getElementById("set-region")) {
+        document.getElementById("set-region").value = p.admin1_region;
+      }
+    }
+    if (llRes.ok) {
+      const llData = await llRes.json();
+      state.userLifeEntries = (llData.entries || []).map((e) => ({
+        id: e.id,
+        device_id: e.source_device || "synced",
+        timestamp: e.timestamp,
+        image_path: e.image_url || "/static/samples/cardinal.jpg",
+        trigger_reason: e.media_type === "audio" ? "audio_field_catch" : "cloud_sync",
+        distance_mm: 0,
+        classifier_species: e.species,
+        verified_species: e.species,
+        classifier_confidence: e.confidence || 0.9,
+        top3_json: JSON.stringify([{ species: e.species, confidence: e.confidence || 0.9 }]),
+        plumage_notes: e.location_label ? `Synced from ${e.location_label}` : "Synced across devices",
+        behavior: e.media_type === "audio" ? "Bird Song Catch" : "Synced Sighting",
+        field_note: e.field_note || "",
+        favorite: e.favorite ? 1 : 0,
+        user_notes: e.user_notes || "",
+        is_synced_cloud: true
+      }));
+    }
+  } catch {}
+}
+
+function pushUserPreferencesPatch(patch) {
+  if (!state.auth.authenticated) return;
+  fetch("/api/v1/user/preferences", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch)
+  }).catch(() => {});
 }
 
 function applyFeatureFlagsToUI() {
@@ -260,10 +332,14 @@ function renderAuthModal(errorMsg = "") {
       <button class="btn btn-subtle" onclick="closeAuthModal()">✕</button>
     </div>
     <p class="panel-sub">Sync your Life List, bird photos, and on-the-go bird songs across Web Prod and your iPhone app.</p>
-    <button class="btn btn-subtle" style="width:100%;margin-bottom:12px;padding:11px;font-size:14px" onclick="startGoogleSSO()">
+    <button class="btn btn-subtle" style="width:100%;margin-bottom:8px;padding:11px;font-size:14px" onclick="startGoogleSSO()">
       <span style="font-weight:900;color:#4285F4">G</span> Continue with Google
     </button>
-    ${!state.auth.google_enabled ? `<div style="font-size:11.5px;color:var(--ink-soft);margin:-6px 0 12px">Set <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> in server env to activate live Google OAuth.</div>` : ""}
+    <button class="btn" style="width:100%;margin-bottom:12px;padding:11px;font-size:14px;background:#111;color:#fff" onclick="startAppleSSO()">
+       Continue with Apple
+    </button>
+    ${!state.auth.google_enabled ? `<div style="font-size:11.5px;color:var(--ink-soft);margin:-6px 0 10px">Set <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> in server env for Google SSO.</div>` : ""}
+    ${!state.auth.apple_web_enabled ? `<div style="font-size:11.5px;color:var(--ink-soft);margin:-4px 0 12px">Native Apple Sign-In works immediately in the iPhone app; set <code>APPLE_WEB_SERVICE_ID</code> for web Apple SSO.</div>` : ""}
     <div style="text-align:center;font-size:12px;color:var(--ink-soft);margin:8px 0">— or with email —</div>
     ${errorMsg ? `<div style="background:rgba(209,77,47,.14);color:var(--accent);padding:9px 11px;border-radius:10px;font-size:12.5px;font-weight:700;margin-bottom:10px">${escapeHtml(errorMsg)}</div>` : ""}
     ${isSignup ? `<div class="form-group"><label for="auth-name">Display Name</label><input id="auth-name" type="text" placeholder="Nathan"></div>` : ""}
@@ -278,6 +354,10 @@ function renderAuthModal(errorMsg = "") {
 
 function startGoogleSSO() {
   window.location.href = "/api/v1/auth/google/start?platform=web";
+}
+
+function startAppleSSO() {
+  window.location.href = "/api/v1/auth/apple/start";
 }
 
 async function submitEmailAuth() {
@@ -300,6 +380,8 @@ async function submitEmailAuth() {
     state.auth.user = data.user;
     syncAccountButton();
     closeAuthModal();
+    await pullUserCloudState();
+    renderAll();
   } catch (err) {
     renderAuthModal(String(err));
   }
@@ -309,8 +391,10 @@ async function signOutAccount() {
   await fetch("/api/v1/auth/logout", { method: "POST" }).catch(() => {});
   state.auth.authenticated = false;
   state.auth.user = null;
+  state.userLifeEntries = [];
   syncAccountButton();
   closeAuthModal();
+  renderAll();
 }
 
 async function handleWebPhotoSelected(input) {
@@ -412,6 +496,7 @@ function applyTheme() {
 function setThemeMode(mode) {
   localStorage.setItem(STORAGE_THEME_MODE, mode);
   applyTheme();
+  pushUserPreferencesPatch({ theme_mode: mode });
 }
 
 function toggleTheme() {
@@ -419,6 +504,7 @@ function toggleTheme() {
   const next = cur === "dark" ? "light" : "dark";
   localStorage.setItem(STORAGE_THEME_MODE, next);
   applyTheme();
+  pushUserPreferencesPatch({ theme_mode: next });
 }
 
 // ============================================================================
@@ -503,6 +589,7 @@ function setShowcaseEnabled(enabled) {
   if (!enabled) closeTourOnly();
   syncShowcaseUi();
   renderAll();
+  pushUserPreferencesPatch({ showcase_enabled: enabled });
 }
 
 function autoClearSamplesOnRealCapture() {
@@ -538,6 +625,7 @@ function closeTourOnly() {
   setTourScrollLocked(false);
   document.getElementById("tour-spotlight").classList.add("hidden");
   document.getElementById("tour-popover").classList.add("hidden");
+  pushUserPreferencesPatch({ tour_done: true });
 }
 
 function replayTour() {
@@ -722,7 +810,16 @@ async function refreshAll(isInitial = false) {
 }
 
 function getEffectiveSightings() {
-  return state.showcaseActive ? [...SAMPLE_SIGHTINGS, ...state.sightings] : state.sightings;
+  const merged = [...state.sightings];
+  const seen = new Set(merged.map((s) => s.id));
+  for (const e of state.userLifeEntries || []) {
+    if (!seen.has(e.id)) {
+      merged.push(e);
+      seen.add(e.id);
+    }
+  }
+  merged.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+  return state.showcaseActive ? [...SAMPLE_SIGHTINGS, ...merged] : merged;
 }
 
 function getEffectiveLifeList() {
@@ -1112,6 +1209,7 @@ async function saveSettings() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ min_confidence, country_iso3, admin1_region, cooldown_sec })
   });
+  pushUserPreferencesPatch({ min_confidence, country_iso3, admin1_region });
   alert(`Settings saved! Auto-accept gate is now ≥ ${Math.round(min_confidence * 100)}%.`);
   refreshAll();
 }
