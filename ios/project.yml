@@ -30,10 +30,8 @@ targets:
     dependencies:
       - target: AvianLensControls
         embed: true
-      # Once watchOS 26.5 platform component is installed in Xcode > Settings > Components,
-      # uncomment below to also embed AvianLensWatch inside the iOS bundle:
-      # - target: AvianLensWatch
-      #   embed: true
+      - target: AvianLensWatch
+        embed: true
     info:
       path: AvianLens/Info.plist
       properties:
@@ -159,6 +157,8 @@ schemes:
       targets:
         AvianLens: all
         AvianLensControls: all
+        AvianLensWatch: all
+        AvianLensWatchWidgets: all
     run:
       config: Debug
   AvianLensWatch:
