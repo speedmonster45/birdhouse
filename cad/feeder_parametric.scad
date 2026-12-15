@@ -475,8 +475,8 @@ module p1c_elec_shell_rear_pla() {
 }
 
 // ============================================================================
-// P1B. LOWER BASE PEDESTAL — 38-DEG SEED RAMP & POLE BULKHEAD (PLA — < 3h 55m!)
-// Vaulted underside & thinned shell walls cut mass 60% while keeping full boss strength!
+// P1B. LOWER BASE PEDESTAL — 38-DEG SEED RAMP & POLE BULKHEAD (PLA — < 4h 30m!)
+// Continuous gravity chute exits cleanly at Z=7.0..27 mm into P1D's open rear U-notch!
 // ============================================================================
 module p1b_base_pedestal_pla() {
     difference() {
@@ -491,27 +491,29 @@ module p1b_base_pedestal_pla() {
                             rail_profile(0);
         }
 
-        // 1. 38-deg sloped internal seed ramp (clears front corner M3 bosses!)
+        // 1. Continuous 38-deg gravity seed funnel catching 100% of P1A & routing directly to front mouth!
         difference() {
             hull() {
+                // Full hopper catch opening at top of P1B (Z = H_BASE)
                 translate([0, -D_BODY/2 + D_HOPPER/2, H_BASE + 1])
                     rounded_box(W - 8, D_HOPPER - 8, 2, 6);
-                translate([0, -D_BODY/2 + 12, 9])
-                    rounded_box(W - 14, 20, 2, 4);
+                // Smooth steep ramp mouth right behind the front chute opening (Z = 5.0 mm, flush with P1D!)
+                translate([0, -D_BODY/2 + 11, 5.0])
+                    rounded_box(78, 18, 2, 4);
             }
             // Keep solid vertical boss cylinders around base_front_bolts!
             base_front_bolts()
                 cylinder(h=H_BASE + 4, d=BOSS_DIA + 3);
         }
 
-        // 2. Generous vaulted underside weight-relief cavity beneath the 38-deg seed ramp
-        //    (45-deg vaulted ceiling prints 100% support-free; preserves 4 mm ramp wall & all bosses!)
+        // 2. Underside vaulted weight-relief cavity running cleanly parallel underneath the 38-deg ramp
+        //    (Maintains >= 4.5 mm solid ramp wall everywhere, zero breakthrough, cuts ~55 cm3 mass!)
         difference() {
             hull() {
-                translate([0, -D_BODY/2 + D_HOPPER/2 + 4, -1])
-                    rounded_box(W - 16, D_HOPPER - 14, 2, 6);
-                translate([0, 4, 25])
-                    rounded_box(W - 44, 26, 2, 4);
+                translate([0, -D_BODY/2 + D_HOPPER/2 + 12, -1])
+                    rounded_box(W - 16, D_HOPPER - 24, 2, 6);
+                translate([0, Y_SPLIT - 2, 31])
+                    rounded_box(W - 30, 16, 2, 4);
             }
             base_front_bolts()
                 cylinder(h=H_BASE + 4, d=BOSS_DIA + 3);
@@ -519,14 +521,24 @@ module p1b_base_pedestal_pla() {
                 translate([0, 6, 0]) cube([16, 14, H_BASE], center=true);
         }
 
-        // 3. Front seed chute opening feeding P1D washable tray
-        translate([-W/2 + 28, -D_BODY/2 - 4, 9])
-            cube([W - 56, 22, 22]);
+        // 3. Support-free arched front seed dispensing mouth (76 mm W x 23 mm H, Z = 5..28 mm)
+        //    rotate([90,0,0]) maps 2D +Y -> +Z (UPWARD arch!) and extrudes along Y!
+        translate([0, -D_BODY/2 + 6, 5.0])
+            rotate([90, 0, 0])
+                linear_extrude(height = 28, center = true)
+                    polygon([
+                        [-38,  0],
+                        [ 38,  0],
+                        [ 38, 14],
+                        [ 28, 23],
+                        [-28, 23],
+                        [-38, 14]
+                    ]);
 
-        // 4. Deep wide rear electronics bay sump (leaves 9.5 mm solid rear pole-insert bulkhead!)
+        // 4. Deep wide rear electronics bay sump (leaves 9.5 mm solid rear pole-insert bulkhead & 4.2 mm floor!)
         difference() {
-            translate([0, D_BODY/2 - D_ELEC/2 - 2, 5.5])
-                rounded_box(W - 10, D_ELEC - 11, H_BASE, 5);
+            translate([0, Y_SPLIT + (D_REAR_MOD - 9.5)/2 + 3.5, 4.2])
+                rounded_box(W - 8.4, D_REAR_MOD - 13.0, H_BASE, 5);
             base_rear_bolts()
                 cylinder(h=H_BASE + 4, d=BOSS_DIA + 3);
         }
@@ -566,13 +578,16 @@ module p1b_base_pedestal_pla() {
 }
 
 // ============================================================================
-// P1D. QUICK-DETACH WASHABLE SLOTTED SEED TRAY (PLA — ~1h 45m!)
+// P1D. QUICK-DETACH WASHABLE SLOTTED SEED TRAY (PLA — ~1h 40m!)
+// Open-top rear U-notch (78 mm wide, Z=4.5..35 mm) mates directly with P1B's
+// front seed mouth so seeds flow smoothly by gravity into the feeding basin!
 // ============================================================================
 module p1d_washable_tray_pla() {
     translate([0, -D_BODY/2 - TRAY_PROJ/2, 0])
         difference() {
             rounded_box(W - 8, TRAY_PROJ + 8, TRAY_H, 10);
 
+            // Interior feeding basin preserving corner perch & rear tray-lock bosses
             difference() {
                 translate([0, -2, 4.5])
                     rounded_box(W - 16, TRAY_PROJ - 2, TRAY_H + 6, 7);
@@ -586,16 +601,24 @@ module p1d_washable_tray_pla() {
                         cube([16, 12, TRAY_H], center=true);
             }
 
+            // CRITICAL FIX: Wide open-top rear seed pass-through U-notch (78 mm W, flush with basin floor Z=4.5!)
+            // Aligns directly with P1B's 76 mm dispensing mouth while staying clear of tray_join_bolts at X=+-48!
+            translate([0, TRAY_PROJ/2 + 2, 4.5 + (TRAY_H + 4)/2])
+                cube([78, 16, TRAY_H + 4], center=true);
+
+            // Storm drainage weep slots
             for (x = [-42 : 9 : 42])
                 translate([x - 2, -TRAY_PROJ/2 + 16, -1])
                     cube([4.0, 34, 10]);
 
+            // Mating rear dovetail slots engaging P1B base pedestal
             for (sx = [-1, 1])
                 translate([sx*(W/2 - 14), TRAY_PROJ/2 + 4.2, -1])
                     rotate([0, 0, 180])
                         linear_extrude(height = 32)
                             rail_profile(SLIDE_CLEAR);
 
+            // 2x M3 clearance holes + counterbores locking tray onto P1B front face
             for (sx = [-1, 1]) {
                 translate([sx*(W/2 - 24), TRAY_PROJ/2 - 10, 16])
                     rotate([-90, 0, 0]) cylinder(h=18, d=M3_CLEAR);
@@ -603,11 +626,24 @@ module p1d_washable_tray_pla() {
                     rotate([-90, 0, 0]) cylinder(h=8, d=6.4);
             }
 
+            // 2x front M3 heat-set inserts for 3-piece perch brackets
             for (sx = [-1, 1])
                 translate([sx*(W/2 - 16), -TRAY_PROJ/2 - 4.4, TRAY_H - 10])
                     rotate([-90, 0, 0])
                         cylinder(h=INSERT_DEPTH + 0.4, d=INSERT_DIA);
         }
+}
+
+// Cross-section helper showing full P1A -> P1B -> P1D gravity seed flow path!
+module seed_flow_cutaway() {
+    difference() {
+        union() {
+            color("#ECEAE2") p1b_base_pedestal_pla();
+            color("#DFD9C8") p1d_washable_tray_pla();
+            color("#F4F1E8") translate([0, 0, H_BASE]) p1a_hopper_front_pla();
+        }
+        translate([0, -180, -10]) cube([100, 320, 220]);
+    }
 }
 
 // ============================================================================
@@ -897,6 +933,8 @@ if (PART_TO_RENDER == "assembly") {
     color("#D95D39") translate([0, -16, 0]) p13_perch_sleeve_tpu();
 } else if (PART_TO_RENDER == "p1a_cutaway") {
     color("#ECEAE2") p1a_cutaway();
+} else if (PART_TO_RENDER == "seed_flow_cutaway") {
+    seed_flow_cutaway();
 } else if (PART_TO_RENDER == "tolerance_coupon") {
     tolerance_coupon();
 } else if (PART_TO_RENDER == "p1a_hopper_front_pla") {

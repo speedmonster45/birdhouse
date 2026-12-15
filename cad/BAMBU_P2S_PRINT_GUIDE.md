@@ -10,9 +10,9 @@
 |---|---|---|---|---|---|---|---|
 | **0 (Test)** | `tolerance_coupon` | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `27.0 cm³` | ~22 g | **~32 min** |
 | **1A** | `p1a_hopper_front_pla` *(v3.2 stepped dry cam pod, 45° keel/deflector, top-load windows, proud dovetails)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `295.1 cm³` | ~238 g | **~3h 25m–4h 40m** |
-| **1B** | `p1b_base_pedestal_pla` *(Vaulted underside, 38° seed ramp, lower pole bulkhead)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `288.7 cm³` | ~233 g | **~3h 15m–4h 35m** |
+| **1B** | `p1b_base_pedestal_pla` *(Vaulted underside, continuous 38° gravity chute to Z=5 mm, lower pole bulkhead)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `269.9 cm³` | ~218 g | **~3h 00m–4h 17m** |
 | **1C** | `p1c_elec_shell_rear_pla` *(1-piece seamless rear electronics bay + 6 mm thermal air gap)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `246.9 cm³` | ~199 g | **~2h 45m–3h 55m** |
-| **1D** | `p1d_washable_tray_pla` *(Quick-detach slotted seed tray — slides off to wash!)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `105.1 cm³` | ~85 g | **~1h 15m–1h 45m** |
+| **1D** | `p1d_washable_tray_pla` *(Quick-detach slotted seed tray with 78 mm open-back gravity chute U-notch!)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `89.0 cm³` | ~72 g | **~1h 05m–1h 29m** |
 | **2A** | `p2_roof_pla` *(Slim-eave sliding rain roof with built-in front stop + top solar pocket)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `210.9 cm³` | ~170 g | **~2h 25m–3h 25m** |
 | **2B** | `p3_rear_door_pla` *(Upper rear weatherproof service door + blind reed-switch pocket)* | Matte Ivory PLA | `0.20 mm` / 3 walls / 15% Gyroid | **NONE** | `90.2 cm³` | ~73 g | **~1h 05m–1h 30m** |
 | **3A** | `p4` shroud (`1h 31m`) + `p6` cam holder (`47m`) + `p8` 3-pc perch (`30m`) | Matte Black **PLA-CF** | `0.20 mm` / 4 walls / 25% Gyroid | **NONE** | `112.7 cm³` | ~99 g | **~2h 45m** |

@@ -95,6 +95,7 @@ export_drawing "01_full_assembly_iso.png" "assembly" "0,0,90,62,0,35,520"
 export_drawing "02_p1a_hopper_front_iso.png" "p1a_hopper_front_pla" "0,-26,67,65,0,32,320"
 export_drawing "03_p1a_hopper_rear_inside.png" "p1a_hopper_front_pla" "0,-26,67,60,0,212,320"
 export_drawing "04_p1a_hopper_cross_section.png" "p1a_cutaway" "0,-26,67,80,0,90,320"
+export_drawing "05_seed_flow_cutaway.png" "seed_flow_cutaway" "0,-40,65,80,0,90,420"
 
 echo "[3/3] Verifying exact STL volumes & Bambu Lab P2S < 5h print-time budget..."
 python3 - "$EXPORTS_DIR" <<'PYEOF'
