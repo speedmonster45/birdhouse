@@ -211,9 +211,34 @@ struct WatchSightingsPage: View {
 
     var body: some View {
         let accent = Color(sharedHex: tokens.accent)
+        let activeNow = BirdScheduleEngine.schedules(for: manager.snapshot.biome, season: manager.snapshot.season).prefix(2)
 
         ScrollView {
             VStack(alignment: .leading, spacing: 7) {
+                // Active Right Now in Current Biome (Quick Wrist Listening Glance!)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("ACTIVE NOW · \(manager.snapshot.biome.shortTitle.uppercased())")
+                        .font(.system(size: 9, weight: .black))
+                        .foregroundColor(Color(sharedHex: tokens.amber))
+                    ForEach(activeNow) { bird in
+                        let phase = bird.currentPhase()
+                        HStack(spacing: 5) {
+                            Text(phase.emoji).font(.system(size: 10))
+                            Text(bird.species)
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(bird.wakeWindow.formattedThreePercentTime)
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundColor(Color(sharedHex: tokens.sageInk))
+                        }
+                    }
+                }
+                .padding(7)
+                .background(Color(sharedHex: tokens.surfaceAlt))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
                 HStack {
                     Text("Life List")
                         .font(.system(size: 14, weight: .bold, design: .serif))

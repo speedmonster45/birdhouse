@@ -170,6 +170,16 @@ FLAG_DEFINITIONS: Dict[str, FeatureFlagDef] = {
         app_dev_default=True,
         env_var="FLAG_DEV_WATCH_STYLES",
     ),
+    "dev_bird_schedules": FeatureFlagDef(
+        key="dev_bird_schedules",
+        label="Regional Bird Schedules & 3% Wake/Sleep Alerts (Dev A/B)",
+        description="Shows birds expected in the active biome right now and schedules optional alerts 3% into each bird's wake & sleep windows.",
+        prod_default=False,
+        dev_default=True,
+        app_prod_default=False,
+        app_dev_default=True,
+        env_var="FLAG_DEV_BIRD_SCHEDULES",
+    ),
 }
 
 # In-memory dev runtime overrides (only active when APP_ENV == "dev")

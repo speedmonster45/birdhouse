@@ -10,7 +10,7 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     MARKETING_VERSION: "1.4.0"
-    CURRENT_PROJECT_VERSION: "3"
+    CURRENT_PROJECT_VERSION: "4"
     DEVELOPMENT_TEAM: "5ZHTR8ZY48"
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -37,7 +37,7 @@ targets:
       properties:
         CFBundleDisplayName: AvianLens S3
         CFBundleShortVersionString: "1.4.0"
-        CFBundleVersion: "3"
+        CFBundleVersion: "4"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: AccentColor
@@ -115,6 +115,7 @@ targets:
     sources:
       - path: AvianLensWatch
       - path: Shared/AvianLensSharedTheme.swift
+      - path: Shared/BirdScheduleEngine.swift
     dependencies:
       - target: AvianLensWatchWidgets
         embed: true

@@ -51,6 +51,7 @@
     <button id="ab-btn-rarity" onclick="flipDevVariant('rarity_badge_style')" data-tooltip="Species Rarity: Subtle pill (A) vs Gold XP + Points badge (B)">Rarity: A</button>
     <button id="ab-btn-compare" onclick="flipDevVariant('compare_layout')" data-tooltip="Look-Alike Helper: Quick hint card (A) vs Field-Mark Checklist (B)">Compare: A</button>
     <button id="ab-btn-cad" onclick="flipDevVariant('cad_default_view')" data-tooltip="3D Viewer Default: Printed PLA Studio (A) vs Technical CAD Blueprint (B)">3D CAD: A</button>
+    <button id="ab-btn-sched" onclick="flipDevVariant('schedule_card_style')" data-tooltip="Bird Schedules: Compact Active-Now Strip (A) vs Inline 3% Wake/Sleep Alert Rows (B)">Sched: A</button>
     <button id="dev-btn-biome" onclick="cycleWebBiome()" data-tooltip="Cycle living parallax Biome backdrop & native birds (NC, MN, Coast, Swamp, Desert, National Park)">🏔️ NC Blue Ridge</button>
     <button id="dev-btn-season" onclick="cycleWebSeason()" data-tooltip="Cycle seasonal atmosphere (Spring petals, Summer fireflies, Autumn leaves, Winter snow)">❄️ Winter</button>
     <button onclick="openDevLabModal()" style="background:rgba(155,232,197,.18);border-color:#9BE8C5;color:#9BE8C5;font-weight:800" data-tooltip="Open interactive Dev Feature Flag & live A/B Metrics Lab">🧪 Dev Lab</button>
@@ -93,6 +94,7 @@
     <!-- TAB 1: SIGHTINGS FEED -->
     <section id="tab-feed" aria-label="Bird sightings feed">
       <div id="dev-forecast-slot" class="hidden"></div>
+      <div id="dev-schedule-slot" class="hidden"></div>
       <div id="feed-toolbar" class="toolbar">
         <input id="search-input" class="search-input" type="search" placeholder="Search species or field notes..." oninput="renderAll()" aria-label="Search sightings">
         <div id="filter-pills" class="pill-row"></div>

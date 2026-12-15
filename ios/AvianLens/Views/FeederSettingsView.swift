@@ -713,6 +713,7 @@ struct FeederSettingsView: View {
                             devFlagToggle("3D CAD Blueprint Drawing Mode", key: "dev_cad_blueprint", value: flags.devCadBlueprint, palette: p)
                             devFlagToggle("Seasonal & NC/MN Biome Themes", key: "dev_biome_themes", value: flags.devBiomeThemes, palette: p)
                             devFlagToggle("Apple Watch Upgradeable Styles", key: "dev_watch_styles", value: flags.devWatchStyles, palette: p)
+                            devFlagToggle("Regional Bird Schedules & 3% Alerts", key: "dev_bird_schedules", value: flags.devBirdSchedules, palette: p)
                             if flags.isDebugAppBuild {
                                 devFlagToggle("USB Bench Snap (Dev Only)", key: "usb_snap_bench", value: flags.usbSnapBench, palette: p)
                             }
@@ -736,6 +737,7 @@ struct FeederSettingsView: View {
                             abVariantRow("3D CAD Default", key: "cad_default_view", descA: "Printed Studio", descB: "CAD Blueprint", palette: p)
                             abVariantRow("Biome Theme Bar", key: "biome_theme_badge", descA: "Compact Pill", descB: "Location Ribbon", palette: p)
                             abVariantRow("Watch Default Style", key: "watch_default_style", descA: "Field Compass", descB: "Trail Instrument", palette: p)
+                            abVariantRow("Bird Schedule Card", key: "schedule_card_style", descA: "Active Carousel", descB: "Inline 3% Alerts", palette: p)
                             abVariantRow("Confidence Pill", key: "confidence_display", descA: "Numeric % Pill", descB: "Verified High Tier", palette: p)
                             abVariantRow("Feed Layout", key: "feed_layout", descA: "Editorial Grid", descB: "Wide Showcase", palette: p)
 
@@ -844,6 +846,7 @@ struct FeederSettingsView: View {
             ("cad_default_view", "3D CAD Default View"),
             ("biome_theme_badge", "Biome Theme Header"),
             ("watch_default_style", "Apple Watch Default Style"),
+            ("schedule_card_style", "Bird Schedule & 3% Alerts"),
             ("confidence_display", "Confidence Badge"),
             ("feed_layout", "Feed Layout")
         ]

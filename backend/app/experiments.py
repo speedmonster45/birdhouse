@@ -72,6 +72,13 @@ EXPERIMENTS: Dict[str, dict] = {
         "env_scope": "dev",
         "flag": "dev_watch_styles",
     },
+    "schedule_card_style": {
+        "description": "Local Bird Schedule card: Compact Active-Now Carousel (A) vs. Inline 3% Wake/Sleep Alert Rows (B)",
+        "variants": ["A", "B"],
+        "default": "A",
+        "env_scope": "dev",
+        "flag": "dev_bird_schedules",
+    },
 }
 
 

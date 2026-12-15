@@ -164,6 +164,7 @@ final class FeatureFlagStore: ObservableObject {
     @Published var devCadBlueprint: Bool = false
     @Published var devBiomeThemes: Bool = false
     @Published var devWatchStyles: Bool = false
+    @Published var devBirdSchedules: Bool = false
 
     // A/B Testing State
     @Published var visitorId: String = ""
@@ -175,7 +176,8 @@ final class FeatureFlagStore: ObservableObject {
         "compare_layout": "A",
         "cad_default_view": "A",
         "biome_theme_badge": "A",
-        "watch_default_style": "A"
+        "watch_default_style": "A",
+        "schedule_card_style": "A"
     ]
     @Published var localEventCounts: [String: Int] = [:]
 
@@ -208,6 +210,7 @@ final class FeatureFlagStore: ObservableObject {
             self.devCadBlueprint = devOverrides["dev_cad_blueprint"] ?? true
             self.devBiomeThemes = devOverrides["dev_biome_themes"] ?? true
             self.devWatchStyles = devOverrides["dev_watch_styles"] ?? true
+            self.devBirdSchedules = devOverrides["dev_bird_schedules"] ?? true
         } else {
             self.usbSnapBench = false
             self.devActivityForecast = false
@@ -216,6 +219,7 @@ final class FeatureFlagStore: ObservableObject {
             self.devCadBlueprint = false
             self.devBiomeThemes = false
             self.devWatchStyles = false
+            self.devBirdSchedules = false
         }
         applyOverridesIfDebug()
     }
@@ -259,6 +263,7 @@ final class FeatureFlagStore: ObservableObject {
                 self.devCadBlueprint = payload.flags["dev_cad_blueprint"] ?? true
                 self.devBiomeThemes = payload.flags["dev_biome_themes"] ?? true
                 self.devWatchStyles = payload.flags["dev_watch_styles"] ?? true
+                self.devBirdSchedules = payload.flags["dev_bird_schedules"] ?? true
             } else {
                 self.usbSnapBench = false
                 self.devActivityForecast = false
@@ -267,6 +272,7 @@ final class FeatureFlagStore: ObservableObject {
                 self.devCadBlueprint = false
                 self.devBiomeThemes = false
                 self.devWatchStyles = false
+                self.devBirdSchedules = false
             }
             applyOverridesIfDebug()
         } catch {
@@ -349,6 +355,7 @@ final class FeatureFlagStore: ObservableObject {
         devCadBlueprint = true
         devBiomeThemes = true
         devWatchStyles = true
+        devBirdSchedules = true
         phoneCameraCapture = true
         birdSongCatcher = true
         googleSSOAuth = true
@@ -366,6 +373,7 @@ final class FeatureFlagStore: ObservableObject {
             devCadBlueprint = false
             devBiomeThemes = false
             devWatchStyles = false
+            devBirdSchedules = false
             return
         }
         if isDebugAppBuild, let v = devOverrides["usb_snap_bench"] {
@@ -379,6 +387,7 @@ final class FeatureFlagStore: ObservableObject {
         if let v = devOverrides["dev_cad_blueprint"] { devCadBlueprint = v }
         if let v = devOverrides["dev_biome_themes"] { devBiomeThemes = v }
         if let v = devOverrides["dev_watch_styles"] { devWatchStyles = v }
+        if let v = devOverrides["dev_bird_schedules"] { devBirdSchedules = v }
         if let v = devOverrides["phone_camera_capture"] { phoneCameraCapture = v }
         if let v = devOverrides["bird_song_catcher"] { birdSongCatcher = v }
         if let v = devOverrides["google_sso_auth"] { googleSSOAuth = v }

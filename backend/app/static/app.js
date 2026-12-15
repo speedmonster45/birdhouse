@@ -125,7 +125,10 @@ let state = {
     forecast_card_style: "A",
     rarity_badge_style: "A",
     compare_layout: "A",
-    cad_default_view: "A"
+    cad_default_view: "A",
+    biome_theme_badge: "A",
+    watch_default_style: "A",
+    schedule_card_style: "A"
   },
   flags: {
     usb_snap_bench: false,
@@ -141,7 +144,8 @@ let state = {
     dev_species_compare: false,
     dev_cad_blueprint: false,
     dev_biome_themes: false,
-    dev_watch_styles: false
+    dev_watch_styles: false,
+    dev_bird_schedules: false
   },
   auth: {
     authenticated: false,
@@ -483,6 +487,7 @@ function cycleWebBiome() {
   if (!window.AvianBiomeBackdrop) return;
   window.AvianBiomeBackdrop.cycleBiome();
   syncBiomeDevButtons();
+  renderAll();
   trackAbEvent("biome_theme_badge", "web_cycle_biome");
 }
 
@@ -490,6 +495,7 @@ function cycleWebSeason() {
   if (!window.AvianBiomeBackdrop) return;
   window.AvianBiomeBackdrop.cycleSeason();
   syncBiomeDevButtons();
+  renderAll();
   trackAbEvent("biome_theme_badge", "web_cycle_season");
 }
 
@@ -500,7 +506,8 @@ function syncDevAbButtons() {
     ["ab-btn-forecast", "Forecast", "forecast_card_style"],
     ["ab-btn-rarity", "Rarity", "rarity_badge_style"],
     ["ab-btn-compare", "Compare", "compare_layout"],
-    ["ab-btn-cad", "3D CAD", "cad_default_view"]
+    ["ab-btn-cad", "3D CAD", "cad_default_view"],
+    ["ab-btn-sched", "Sched", "schedule_card_style"]
   ];
   for (const [id, label, key] of map) {
     const btn = document.getElementById(id);
@@ -543,6 +550,7 @@ async function openDevLabModal() {
     ["dev_cad_blueprint", "3D CAD Blueprint Drawing Mode", "cad_default_view", "A: Printed Studio", "B: CAD Blueprint Default"],
     ["dev_biome_themes", "Living Parallax Biome & Regional Birds", "biome_theme_badge", "A: Compact Pill", "B: Atmospheric Ribbon"],
     ["dev_watch_styles", "Apple Watch Upgradeable Styles", "watch_default_style", "A: Field Compass", "B: Trail Instrument"],
+    ["dev_bird_schedules", "Regional Bird Schedules & 3% Alerts", "schedule_card_style", "A: Active Carousel", "B: Inline 3% Alert Rows"],
     ["usb_snap_bench", "USB-C Bench Snap (iPhone-safe)", null, "", ""]
   ];
 
@@ -1002,6 +1010,7 @@ function renderAll() {
 
   renderRejectBanner();
   renderDevForecast(sightings);
+  renderDevBirdSchedules();
   renderFeed(sightings);
   renderLifeListAndTrackers(sightings, lifelist);
   renderTelemetry(st, confPct);
@@ -1061,6 +1070,106 @@ function renderDevForecast(sightings) {
         <div style="font-size:11.5px;font-weight:800">${x.prob}%</div>
       </div>`).join("")}
     </div>
+  </div>`;
+}
+
+// ============================================================================
+// DEV-GATED FEATURE 5: Regional Bird Schedules & Exact 3% Wake/Sleep Alerts
+// ============================================================================
+const WEB_BIRD_SCHEDULES = [
+  { id: "northern-cardinal", species: "Northern Cardinal", biomes: ["classic", "nc_blue_ridge", "national_park", "swamp_wetlands"], wake: [360, 540], sleep: [1050, 1170], tip: "First at dawn, last at dusk — clear 'cheer-cheer-cheer' whistles." },
+  { id: "carolina-wren", species: "Carolina Wren", biomes: ["classic", "nc_blue_ridge", "nc_coast_ocean", "swamp_wetlands"], wake: [375, 570], sleep: [1020, 1125], tip: "Ringing 'tea-kettle, tea-kettle' bursts right after sunrise." },
+  { id: "barred-owl", species: "Barred Owl", biomes: ["nc_blue_ridge", "swamp_wetlands", "national_park", "mn_northwoods"], wake: [1170, 1380], sleep: [270, 390], tip: "Classic 'Who cooks for you?' hooting right after dusk & before first light." },
+  { id: "common-loon", species: "Common Loon", biomes: ["mn_northwoods", "mn_north_shore", "national_park"], wake: [330, 510], sleep: [1140, 1290], tip: "Haunting wails & tremolos across calm lakes at dawn and dusk." },
+  { id: "black-capped-chickadee", species: "Black-capped Chickadee", biomes: ["mn_northwoods", "mn_north_shore", "classic", "national_park"], wake: [390, 630], sleep: [975, 1080], tip: "Sweet 'fee-bee' whistle & 'chick-a-dee-dee' flock chatter." },
+  { id: "brown-pelican", species: "Brown Pelican", biomes: ["nc_coast_ocean"], wake: [390, 630], sleep: [1050, 1170], tip: "Low skimming V-lines over Atlantic surf & piers." },
+  { id: "prothonotary-warbler", species: "Prothonotary Warbler", biomes: ["swamp_wetlands", "nc_blue_ridge"], wake: [360, 570], sleep: [1050, 1140], tip: "Ringing 'sweet-sweet-sweet!' over flooded cypress sloughs." },
+  { id: "great-blue-heron", species: "Great Blue Heron", biomes: ["swamp_wetlands", "nc_coast_ocean", "mn_northwoods", "mn_north_shore"], wake: [360, 540], sleep: [1080, 1200], tip: "Prehistoric 'frahnk' call along shallow marshes & coves." },
+  { id: "gambels-quail", species: "Gambel's Quail", biomes: ["az_desert"], wake: [360, 525], sleep: [1050, 1155], tip: "Lively 'chi-CA-go!' covey calls before desert heat builds." },
+  { id: "cactus-wren", species: "Cactus Wren", biomes: ["az_desert"], wake: [375, 570], sleep: [1035, 1140], tip: "Mechanical 'chug-chug-chug' call perched atop saguaro arms." }
+];
+
+function fmtMinOfDay(m) {
+  const n = ((m % 1440) + 1440) % 1440;
+  const h24 = Math.floor(n / 60);
+  const mm = String(n % 60).padStart(2, "0");
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${mm} ${h24 < 12 ? "AM" : "PM"}`;
+}
+
+function threePctTime(win) {
+  const dur = Math.max(1, win[1] - win[0]);
+  return fmtMinOfDay(win[0] + Math.max(1, Math.round(dur * 0.03)));
+}
+
+function toggleWebScheduleAlert(key, species, kind, fireTime) {
+  const saved = JSON.parse(localStorage.getItem("avianlens_web_sched_alerts_v1") || "{}");
+  saved[key] = !saved[key];
+  localStorage.setItem("avianlens_web_sched_alerts_v1", JSON.stringify(saved));
+  trackAbEvent("schedule_card_style", saved[key] ? `enable_${kind}_3pct` : `disable_${kind}_3pct`);
+  if (saved[key] && "Notification" in window && Notification.permission === "default") {
+    Notification.requestPermission().catch(() => {});
+  }
+  renderDevBirdSchedules();
+}
+
+function renderDevBirdSchedules() {
+  const slot = document.getElementById("dev-schedule-slot");
+  if (!slot) return;
+  if (!state.flags.dev_bird_schedules) {
+    slot.classList.add("hidden");
+    slot.innerHTML = "";
+    return;
+  }
+  slot.classList.remove("hidden");
+  const biomeId = window.AvianBiomeBackdrop ? window.AvianBiomeBackdrop.biome : "nc_blue_ridge";
+  const biomeLabel = window.AvianBiomeBackdrop ? window.AvianBiomeBackdrop.getCurrentBiomeMeta().label : "🏔️ NC Blue Ridge";
+  const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+  const variant = state.variants.schedule_card_style || "A";
+  const savedAlerts = JSON.parse(localStorage.getItem("avianlens_web_sched_alerts_v1") || "{}");
+
+  const birds = WEB_BIRD_SCHEDULES.filter((b) => b.biomes.includes(biomeId));
+  const list = birds.length ? birds : WEB_BIRD_SCHEDULES.slice(0, 4);
+
+  const cardsHtml = list.map((b) => {
+    const inWake = nowMin >= b.wake[0] && nowMin <= b.wake[1];
+    const inSleep = nowMin >= b.sleep[0] && nowMin <= b.sleep[1];
+    const phase = inWake ? "🌅 Wake Chorus" : inSleep ? "🌙 Evening Roost" : (nowMin > b.wake[1] && nowMin < b.sleep[0] ? "☀️ Foraging" : "💤 Quiet");
+    const wake3 = threePctTime(b.wake);
+    const sleep3 = threePctTime(b.sleep);
+    const wOn = Boolean(savedAlerts[`${b.id}:wake`]);
+    const sOn = Boolean(savedAlerts[`${b.id}:sleep`]);
+
+    if (variant === "A") {
+      return `<div class="forecast-slot" style="text-align:left;padding:10px" onclick="toggleWebScheduleAlert('${b.id}:wake','${escapeJs(b.species)}','wake','${wake3}')">
+        <div style="font-weight:800;font-size:12.5px">${escapeHtml(b.species)}</div>
+        <div style="font-size:11px;color:var(--accent);font-weight:700;margin:2px 0">${phase}</div>
+        <div style="font-size:10.5px;color:var(--ink-soft)">🌅 3%: <b>${wake3}</b> · 🌙 3%: <b>${sleep3}</b></div>
+        <div style="font-size:10px;margin-top:4px;font-weight:700;color:${wOn ? "#25A168" : "var(--ink-soft)"}">${wOn ? "🔔 Wake 3% ON" : "Tap to arm Wake 3%"}</div>
+      </div>`;
+    }
+    return `<div class="dev-lab-row" style="flex-direction:column;align-items:stretch;gap:6px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>${escapeHtml(b.species)}</strong>
+        <span style="font-size:11px;font-weight:700;color:var(--accent)">${phase}</span>
+      </div>
+      <div style="font-size:11.5px;color:var(--ink-soft)">${escapeHtml(b.tip)}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn ${wOn ? "btn-primary" : "btn-subtle"}" style="padding:4px 9px;font-size:11px" onclick="toggleWebScheduleAlert('${b.id}:wake','${escapeJs(b.species)}','wake','${wake3}')">🌅 Wake 3% · ${wake3} (${fmtMinOfDay(b.wake[0])}–${fmtMinOfDay(b.wake[1])})</button>
+        <button class="btn ${sOn ? "btn-primary" : "btn-subtle"}" style="padding:4px 9px;font-size:11px" onclick="toggleWebScheduleAlert('${b.id}:sleep','${escapeJs(b.species)}','sleep','${sleep3}')">🌙 Roost 3% · ${sleep3} (${fmtMinOfDay(b.sleep[0])}–${fmtMinOfDay(b.sleep[1])})</button>
+      </div>
+    </div>`;
+  }).join("");
+
+  slot.innerHTML = `<div class="dev-forecast-card">
+    <div class="dev-forecast-head">
+      <div>
+        <span class="dev-pill-tag">🗓️ Bird Schedules · Var ${variant}</span>
+        <strong style="margin-left:8px;font-size:14px">Expected Birds in ${escapeHtml(biomeLabel)}</strong>
+      </div>
+      <span style="font-size:11.5px;color:var(--ink-soft)">Optional alerts fire at <b>3%</b> into Wake &amp; Sleep windows</span>
+    </div>
+    ${variant === "A" ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px">${cardsHtml}</div>` : `<div>${cardsHtml}</div>`}
   </div>`;
 }
 

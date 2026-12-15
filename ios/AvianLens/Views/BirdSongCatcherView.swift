@@ -136,6 +136,10 @@ struct BirdSongCatcherView: View {
                     capturedReviewCard(rec, palette: p)
                 }
 
+                if store.flags.devBirdSchedules {
+                    BirdScheduleCardView()
+                }
+
                 // Built-in Songbird Acoustic Field Guide Quick Reference
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Backyard & Trail Song Guide")
