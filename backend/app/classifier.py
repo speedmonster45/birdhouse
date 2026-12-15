@@ -38,6 +38,20 @@ class BirdLLMAnalysis(BaseModel):
     seed_tray_low: bool
 
 
+class BirdAudioCandidate(BaseModel):
+    species: str
+    confidence: float
+
+
+class BirdAudioAnalysis(BaseModel):
+    is_bird_sound: bool
+    species: str
+    confidence: float
+    vocalization_type: str
+    field_note: str
+    top3: list[BirdAudioCandidate]
+
+
 def compute_dhash_and_thumbnail(
     img_bytes: bytes, thumb_out_path: Path, bbox_norm: Optional[list[float]] = None
 ) -> str:
@@ -72,6 +86,39 @@ def hamming_distance_hex(h1: Optional[str], h2: Optional[str]) -> int:
     return bin(int(h1, 16) ^ int(h2, 16)).count("1")
 
 
+COMMON_BIRD_NAMES: dict[str, str] = {
+    "Cardinalis cardinalis": "Northern Cardinal",
+    "Cardinalis sinuatus": "Pyrrhuloxia",
+    "Cyanocitta cristata": "Blue Jay",
+    "Cyanocitta stelleri": "Steller's Jay",
+    "Poecile atricapillus": "Black-capped Chickadee",
+    "Poecile carolinensis": "Carolina Chickadee",
+    "Baeolophus bicolor": "Tufted Titmouse",
+    "Spinus tristis": "American Goldfinch",
+    "Spinus psaltria": "Lesser Goldfinch",
+    "Turdus migratorius": "American Robin",
+    "Thryothorus ludovicianus": "Carolina Wren",
+    "Zenaida macroura": "Mourning Dove",
+    "Melospiza melodia": "Song Sparrow",
+    "Zonotrichia albicollis": "White-throated Sparrow",
+    "Agelaius phoeniceus": "Red-winged Blackbird",
+    "Sialia sialis": "Eastern Bluebird",
+    "Haemorhous mexicanus": "House Finch",
+    "Haemorhous purpureus": "Purple Finch",
+    "Dryobates pubescens": "Downy Woodpecker",
+    "Leuconotopicus villosus": "Hairy Woodpecker",
+    "Melanerpes carolinus": "Red-bellied Woodpecker",
+    "Sitta carolinensis": "White-breasted Nuthatch",
+    "Junco hyemalis": "Dark-eyed Junco",
+    "Passerina cyanea": "Indigo Bunting",
+    "Archilochus colubris": "Ruby-throated Hummingbird",
+    "Mimus polyglottos": "Northern Mockingbird",
+    "Dumetella carolinensis": "Gray Catbird",
+    "Toxostoma rufum": "Brown Thrasher",
+    "Strix varia": "Barred Owl",
+}
+
+
 class GoogleBirdClassifier:
     """Two-backend Tier-2 Google Vision Classifier:
     - 'speciesnet': Google SpeciesNet v4.0.1a (MegaDetector v5a + 2,000+ species + regional geofence)
@@ -79,7 +126,7 @@ class GoogleBirdClassifier:
     """
 
     def __init__(self) -> None:
-        self.labels: list[str] = []
+        self.labels_by_id: dict[int, str] = {}
         self.interpreter = None
         self.speciesnet = None
         self.in_idx = 0
@@ -102,10 +149,15 @@ class GoogleBirdClassifier:
                 self.in_idx = self.interpreter.get_input_details()[0]["index"]
                 self.out_idx = self.interpreter.get_output_details()[0]["index"]
                 if Path(TFLITE_LABELS_PATH).exists():
+                    # IMPORTANT: Index strictly by explicit CSV `id` column (line 2 is `964,background`!)
+                    # Appending sequentially shifts every species ID by +1 and causes wrong IDs!
                     with open(TFLITE_LABELS_PATH, "r", encoding="utf-8") as f:
                         for line in f.read().splitlines()[1:]:
                             parts = line.split(",", 1)
-                            self.labels.append(parts[1].strip() if len(parts) > 1 else line.strip())
+                            if len(parts) == 2 and parts[0].strip().isdigit():
+                                class_id = int(parts[0].strip())
+                                sci_name = parts[1].strip()
+                                self.labels_by_id[class_id] = COMMON_BIRD_NAMES.get(sci_name, sci_name)
             except Exception as exc:
                 print(f"[ML] LiteRT load error ({exc}); running in graceful stub mode.")
 
@@ -178,7 +230,7 @@ class GoogleBirdClassifier:
             top3_idx = np.argsort(probs)[-3:][::-1]
             top3 = []
             for idx in top3_idx:
-                name = self.labels[idx] if idx < len(self.labels) else f"class_{idx}"
+                name = self.labels_by_id.get(int(idx), f"class_{idx}")
                 top3.append({"species": name, "confidence": round(float(probs[idx]), 3)})
             top = top3[0]
             is_bg = top["species"].lower() == "background"
@@ -242,3 +294,50 @@ def analyze_with_llm(img_bytes: bytes, cls_out: ClassificationOutput) -> BirdLLM
         ),
     )
     return BirdLLMAnalysis.model_validate_json(resp.text)
+
+
+def analyze_bird_audio_with_llm(
+    audio_bytes: bytes,
+    mime_type: str = "audio/mp4",
+    hint_species: str = "",
+    region_hint: str = "USA / NC",
+) -> BirdAudioAnalysis:
+    """Identifies bird songs/calls using Gemini 2.5 Flash native audio understanding."""
+    if not GEMINI_API_KEY:
+        fallback_sp = hint_species.strip() or "Unidentified Songbird"
+        return BirdAudioAnalysis(
+            is_bird_sound=True,
+            species=fallback_sp,
+            confidence=0.86 if hint_species.strip() else 0.50,
+            vocalization_type="Song / Call (On-Device Capture)",
+            field_note="Recorded on the go. Add GEMINI_API_KEY on your hub for cloud acoustic species verification.",
+            top3=[BirdAudioCandidate(species=fallback_sp, confidence=0.86 if hint_species.strip() else 0.50)],
+        )
+
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=GEMINI_API_KEY)
+    prompt = (
+        "You are an expert field ornithologist specializing in bird bioacoustics. "
+        f"Region context: {region_hint}. "
+        + (f"On-device acoustic detector hint: {hint_species}. " if hint_species else "")
+        + "Listen carefully to this field recording. Determine whether a wild bird song or call is present "
+        "(is_bird_sound), identify the most likely bird common species name, estimate confidence (0.0 to 1.0), "
+        "provide the top 3 species candidates, note the vocalization_type (e.g. territorial song, alarm call, flight call), "
+        "and write one concise, engaging field_note describing the acoustic signature."
+    )
+
+    resp = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=[
+            types.Part.from_bytes(data=audio_bytes, mime_type=mime_type),
+            prompt,
+        ],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=BirdAudioAnalysis,
+            temperature=0.2,
+        ),
+    )
+    return BirdAudioAnalysis.model_validate_json(resp.text)

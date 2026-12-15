@@ -98,9 +98,9 @@ const TOUR_STEPS = [
   },
   {
     tab: "feed",
-    selector: "#btn-usb-snap",
-    title: "Capture Your First Real Photo",
-    body: "Tap Snap USB Photo anytime to pull a real frame from your ESP32-S3. Sample birds stay visible until your first real bird photo is saved!"
+    selector: "#btn-photo-upload",
+    title: "Capture Your First Real Bird Photo",
+    body: "Tap Photo ID anytime to snap or upload a bird photo from your phone, or connect your backyard feeder on Wi-Fi. Sample birds stay visible until your first real bird is saved!"
   }
 ];
 
@@ -118,8 +118,228 @@ let state = {
   env: "prod",
   isDev: false,
   visitorId: "",
-  variants: { confidence_display: "A", feed_layout: "A", tour_cta: "A" }
+  variants: { confidence_display: "A", feed_layout: "A", tour_cta: "A" },
+  flags: {
+    usb_snap_bench: false,
+    phone_camera_capture: true,
+    bird_song_catcher: true,
+    google_sso_auth: true,
+    lan_only_feeder_control: true,
+    showcase_3d_model: true,
+    dev_ab_switcher: false,
+    sample_showcase_mode: true
+  },
+  auth: {
+    authenticated: false,
+    user: null,
+    google_enabled: false,
+    mode: "login"
+  }
 };
+
+async function initFlagsAndAuth() {
+  try {
+    const fData = await fetch("/api/v1/flags?surface=web").then((r) => r.json());
+    state.flags = { ...state.flags, ...(fData.flags || {}) };
+    state.env = fData.env || state.env;
+    state.isDev = Boolean(fData.is_dev);
+  } catch {}
+  applyFeatureFlagsToUI();
+
+  try {
+    const [cfg, me] = await Promise.all([
+      fetch("/api/v1/auth/config").then((r) => r.json()),
+      fetch("/api/v1/auth/me").then((r) => r.json())
+    ]);
+    state.auth.google_enabled = Boolean(cfg.google_enabled);
+    state.auth.authenticated = Boolean(me.authenticated);
+    state.auth.user = me.user || null;
+  } catch {}
+  syncAccountButton();
+}
+
+function applyFeatureFlagsToUI() {
+  const usbOn = Boolean(state.flags.usb_snap_bench);
+  const photoOn = Boolean(state.flags.phone_camera_capture);
+  const authOn = Boolean(state.flags.google_sso_auth);
+  const devBarOn = Boolean(state.isDev && state.flags.dev_ab_switcher);
+
+  const btnUsb = document.getElementById("btn-usb-snap");
+  const devUsbBox = document.getElementById("dev-usb-bench-box");
+  const btnPhoto = document.getElementById("btn-photo-upload");
+  const btnAcct = document.getElementById("btn-account");
+  const devBar = document.getElementById("dev-ab-bar");
+  const flagBtnUsb = document.getElementById("flag-btn-usb");
+
+  if (btnUsb) btnUsb.classList.toggle("hidden", !usbOn);
+  if (devUsbBox) devUsbBox.classList.toggle("hidden", !usbOn);
+  if (btnPhoto) btnPhoto.classList.toggle("hidden", !photoOn);
+  if (btnAcct) btnAcct.classList.toggle("hidden", !authOn);
+  if (devBar) devBar.classList.toggle("hidden", !devBarOn);
+  if (flagBtnUsb) {
+    flagBtnUsb.textContent = `USB Snap: ${usbOn ? "ON" : "OFF"}`;
+    flagBtnUsb.classList.toggle("active", usbOn);
+  }
+
+  if (usbOn) {
+    fetch("/api/v1/usb-ports")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info) => {
+        const el = document.getElementById("dev-usb-port-status");
+        if (!el || !info) return;
+        el.textContent = info.esp32_detected
+          ? `ESP32-S3 detected on ${info.esp32_port} (iPhone USB ports safely ignored).`
+          : "Waiting for XIAO ESP32-S3 on USB-C (iPhone USB ports automatically skipped).";
+      })
+      .catch(() => {});
+  }
+}
+
+async function toggleDevFlag(key) {
+  if (!state.isDev) return;
+  const nextVal = !state.flags[key];
+  try {
+    const res = await fetch("/api/v1/flags", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key, enabled: nextVal })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      state.flags = { ...state.flags, ...(data.flags || {}) };
+      applyFeatureFlagsToUI();
+    }
+  } catch {}
+}
+
+function syncAccountButton() {
+  const btn = document.getElementById("btn-account");
+  if (!btn) return;
+  if (state.auth.authenticated && state.auth.user) {
+    const first = (state.auth.user.display_name || state.auth.user.email || "Account").split(" ")[0];
+    btn.textContent = `👤 ${first}`;
+  } else {
+    btn.textContent = "👤 Sign In";
+  }
+}
+
+function openAuthModal(mode = "login") {
+  state.auth.mode = mode;
+  renderAuthModal();
+  document.getElementById("auth-modal").classList.remove("hidden");
+}
+
+function closeAuthModal() {
+  document.getElementById("auth-modal").classList.add("hidden");
+}
+
+function renderAuthModal(errorMsg = "") {
+  const box = document.getElementById("auth-modal-content");
+  if (!box) return;
+  if (state.auth.authenticated && state.auth.user) {
+    const u = state.auth.user;
+    box.innerHTML = `<div class="modal-pad">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <h2 id="auth-title" style="font-family:Georgia,serif;margin:0">Your AvianLens Account</h2>
+        <button class="btn btn-subtle" onclick="closeAuthModal()">✕</button>
+      </div>
+      <div style="padding:14px;border-radius:12px;background:var(--surface-alt);margin-bottom:14px">
+        <strong style="font-size:16px">${escapeHtml(u.display_name)}</strong>
+        <div class="meta-line" style="margin:2px 0 0">${escapeHtml(u.email)} • Signed in via ${escapeHtml(u.auth_provider === "google" ? "Google SSO" : "Email")}</div>
+      </div>
+      <p style="font-size:13px;color:var(--ink-soft);margin-top:0">Your Life List &amp; field captures sync seamlessly between this Web Prod site and the AvianLens iOS app. Physical feeder remote controls remain strictly limited to your local home Wi-Fi.</p>
+      <button class="btn btn-danger" style="width:100%" onclick="signOutAccount()">Sign Out</button>
+    </div>`;
+    return;
+  }
+
+  const isSignup = state.auth.mode === "signup";
+  box.innerHTML = `<div class="modal-pad">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <h2 id="auth-title" style="font-family:Georgia,serif;margin:0">${isSignup ? "Create Sanctuary Account" : "Sign In to AvianLens"}</h2>
+      <button class="btn btn-subtle" onclick="closeAuthModal()">✕</button>
+    </div>
+    <p class="panel-sub">Sync your Life List, bird photos, and on-the-go bird songs across Web Prod and your iPhone app.</p>
+    <button class="btn btn-subtle" style="width:100%;margin-bottom:12px;padding:11px;font-size:14px" onclick="startGoogleSSO()">
+      <span style="font-weight:900;color:#4285F4">G</span> Continue with Google
+    </button>
+    ${!state.auth.google_enabled ? `<div style="font-size:11.5px;color:var(--ink-soft);margin:-6px 0 12px">Set <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> in server env to activate live Google OAuth.</div>` : ""}
+    <div style="text-align:center;font-size:12px;color:var(--ink-soft);margin:8px 0">— or with email —</div>
+    ${errorMsg ? `<div style="background:rgba(209,77,47,.14);color:var(--accent);padding:9px 11px;border-radius:10px;font-size:12.5px;font-weight:700;margin-bottom:10px">${escapeHtml(errorMsg)}</div>` : ""}
+    ${isSignup ? `<div class="form-group"><label for="auth-name">Display Name</label><input id="auth-name" type="text" placeholder="Nathan"></div>` : ""}
+    <div class="form-group"><label for="auth-email">Email</label><input id="auth-email" type="text" placeholder="you@example.com"></div>
+    <div class="form-group"><label for="auth-pass">Password (min 8 chars)</label><input id="auth-pass" type="password" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--ink);font-size:14px" placeholder="••••••••"></div>
+    <button class="btn btn-primary" style="width:100%;margin-bottom:10px" onclick="submitEmailAuth()">${isSignup ? "Create Account" : "Sign In"}</button>
+    <div style="text-align:center;font-size:12.5px">
+      <button class="text-link" onclick="openAuthModal('${isSignup ? "login" : "signup"}')">${isSignup ? "Already have an account? Sign In" : "New here? Create an account"}</button>
+    </div>
+  </div>`;
+}
+
+function startGoogleSSO() {
+  window.location.href = "/api/v1/auth/google/start?platform=web";
+}
+
+async function submitEmailAuth() {
+  const isSignup = state.auth.mode === "signup";
+  const email = (document.getElementById("auth-email")?.value || "").trim();
+  const password = document.getElementById("auth-pass")?.value || "";
+  const display_name = (document.getElementById("auth-name")?.value || "").trim();
+  try {
+    const res = await fetch(isSignup ? "/api/v1/auth/signup" : "/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, display_name, device_label: "web" })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      renderAuthModal(data.detail || "Authentication failed.");
+      return;
+    }
+    state.auth.authenticated = true;
+    state.auth.user = data.user;
+    syncAccountButton();
+    closeAuthModal();
+  } catch (err) {
+    renderAuthModal(String(err));
+  }
+}
+
+async function signOutAccount() {
+  await fetch("/api/v1/auth/logout", { method: "POST" }).catch(() => {});
+  state.auth.authenticated = false;
+  state.auth.user = null;
+  syncAccountButton();
+  closeAuthModal();
+}
+
+async function handleWebPhotoSelected(input) {
+  const file = input?.files?.[0];
+  if (!file) return;
+  input.value = "";
+  document.getElementById("hdr-status").textContent = "Identifying your bird photo...";
+  try {
+    const res = await fetch("/api/v1/mobile/photo?location_label=Camera+Upload", {
+      method: "POST",
+      headers: { "Content-Type": file.type || "image/jpeg" },
+      body: file
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      alert("Photo ID Error: " + (data.detail || JSON.stringify(data)));
+    } else if (!data.accepted) {
+      state.lastRejected = data;
+      showTab("feed");
+    } else {
+      state.lastRejected = null;
+      autoClearSamplesOnRealCapture();
+      showTab("feed");
+    }
+  } catch (err) {
+    alert("Photo upload failed: " + err);
+  }
+  refreshAll();
+}
 
 async function initExperiments() {
   try {
@@ -350,7 +570,7 @@ function positionSpotlightAndPopover() {
   const isMobile = vw <= 640;
   const headerH = getStickyHeaderBottom();
   const navH = 66;
-  const isTopHeaderEl = step.selector === "#btn-usb-snap";
+  const isTopHeaderEl = step.selector === "#btn-photo-upload" || step.selector === "#btn-usb-snap";
   const r = target.getBoundingClientRect();
   const pad = isMobile ? 4 : 6;
 
@@ -430,7 +650,7 @@ function openTour(stepIdx) {
     const headerH = getStickyHeaderBottom();
     const rect = target.getBoundingClientRect();
     const absTop = rect.top + window.scrollY;
-    const isTopHeaderEl = s.selector === "#btn-usb-snap";
+    const isTopHeaderEl = s.selector === "#btn-photo-upload" || s.selector === "#btn-usb-snap";
     const desiredScrollY = isTopHeaderEl
       ? 0
       : Math.max(0, absTop - headerH - 18);
@@ -964,6 +1184,6 @@ window.addEventListener("keydown", (e) => {
 
 applyTheme();
 initTooltips();
-initExperiments().then(() => refreshAll(true));
+Promise.all([initFlagsAndAuth(), initExperiments()]).then(() => refreshAll(true));
 setInterval(() => refreshAll(false), 6000);
 setInterval(applyTheme, 300000); // Re-evaluate time-based Auto Night Mode every 5 min

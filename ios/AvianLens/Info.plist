@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>AvianLens S3</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.3.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.nathangillespie.avianlens.auth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>avianlens</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>AvianLens S3 uses Bluetooth LE to securely pair and configure your home 2.4 GHz Wi-Fi credentials on your local bird feeder.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>AvianLens S3 uses Bluetooth LE to pair with your local bird feeder.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_http._tcp</string>
+		<string>_avianlens._tcp</string>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>AvianLens S3 uses your iPhone camera so you can photograph birds on the go and identify them for your Life List.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>AvianLens S3 connects strictly to smart bird feeders and hubs on your current local Wi-Fi network, never remote cameras on other networks.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Optional location name tagging for bird songs and photos you record on the go.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>AvianLens S3 records wild bird songs while you are on the go so you can identify them and add them to your Life List.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>AvianLens S3 lets you pick bird photos from your library to identify and add to your Life List.</string>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>AccentColor</string>
+		<key>UIImageName</key>
+		<string></string>
+	</dict>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>

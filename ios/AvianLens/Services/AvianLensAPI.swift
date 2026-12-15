@@ -1,0 +1,295 @@
+import Foundation
+
+struct USBSnapResponse: Decodable {
+    let status: String
+    let accepted: Bool
+    let sightingId: String?
+    let threshold: Double?
+    let species: String?
+    let confidence: Double?
+    let previewUrl: String?
+    let message: String?
+
+    enum CodingKeys: String, CodingKey {
+        case status, accepted, threshold, species, confidence, message
+        case sightingId = "sighting_id"
+        case previewUrl = "preview_url"
+    }
+}
+
+struct AudioSightingUploadResponse: Decodable {
+    let status: String
+    let sightingId: String
+    let species: String
+    let confidence: Double
+    let audioPath: String
+
+    enum CodingKeys: String, CodingKey {
+        case status, species, confidence
+        case sightingId = "sighting_id"
+        case audioPath = "audio_path"
+    }
+}
+
+struct MobilePhotoUploadResponse: Decodable {
+    let status: String
+    let accepted: Bool
+    let sightingId: String
+    let species: String
+    let confidence: Double
+    let top3: [Top3Candidate]?
+    let fieldNote: String?
+    let imagePath: String?
+    let previewUrl: String?
+    let message: String?
+
+    enum CodingKeys: String, CodingKey {
+        case status, accepted, species, confidence, top3, message
+        case sightingId = "sighting_id"
+        case fieldNote = "field_note"
+        case imagePath = "image_path"
+        case previewUrl = "preview_url"
+    }
+}
+
+struct DevUSBPortsResponse: Decodable {
+    let usbSnapEnabled: Bool
+    let esp32Port: String
+    let esp32Detected: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case usbSnapEnabled = "usb_snap_enabled"
+        case esp32Port = "esp32_port"
+        case esp32Detected = "esp32_detected"
+    }
+}
+
+final class AvianLensAPI {
+    private let session: URLSession
+
+    init() {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 8
+        cfg.timeoutIntervalForResource = 20
+        cfg.waitsForConnectivity = false
+        self.session = URLSession(configuration: cfg)
+    }
+
+    private func localBaseURL(_ hubURL: String) throws -> URL {
+        try LocalNetworkGuard.validateLocalHubURL(hubURL)
+    }
+
+    func fetchSightings(hubURL: String, limit: Int = 50) async throws -> [Sighting] {
+        let base = try localBaseURL(hubURL)
+        let url = base.appendingPathComponent("api/v1/sightings")
+        var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        comps.queryItems = [URLQueryItem(name: "limit", value: "\(limit)")]
+        let (data, resp) = try await session.data(from: comps.url!)
+        try checkHTTP(resp, data: data)
+        return try JSONDecoder().decode([Sighting].self, from: data)
+    }
+
+    func fetchAnalytics(hubURL: String, deviceId: String) async throws -> AnalyticsSummary {
+        let base = try localBaseURL(hubURL)
+        let url = base.appendingPathComponent("api/v1/analytics")
+        var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        comps.queryItems = [URLQueryItem(name: "device_id", value: deviceId)]
+        let (data, resp) = try await session.data(from: comps.url!)
+        try checkHTTP(resp, data: data)
+        return try JSONDecoder().decode(AnalyticsSummary.self, from: data)
+    }
+
+    func fetchFeederStatus(hubURL: String, deviceId: String) async throws -> FeederStatus {
+        let base = try localBaseURL(hubURL)
+        let url = base.appendingPathComponent("api/v1/feeder/status/\(deviceId)")
+        let (data, resp) = try await session.data(from: url)
+        try checkHTTP(resp, data: data)
+        return try JSONDecoder().decode(FeederStatus.self, from: data)
+    }
+
+    func listLocalHubFeeders(hubURL: String, apiKey: String) async throws -> [FeederStatus] {
+        let base = try localBaseURL(hubURL)
+        var req = URLRequest(url: base.appendingPathComponent("api/v1/feeders"))
+        req.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+        return try JSONDecoder().decode([FeederStatus].self, from: data)
+    }
+
+    /// Strictly local-network & paired-device gated remote snapshot request
+    func queueRemoteSnapshot(hubURL: URL, deviceId: String, apiKey: String) async throws {
+        var req = URLRequest(url: hubURL.appendingPathComponent("api/v1/feeder/check/\(deviceId)"))
+        req.httpMethod = "POST"
+        req.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+    }
+
+    func triggerUSBSnap(hubURL: URL, deviceId: String, apiKey: String) async throws -> USBSnapResponse {
+        var comps = URLComponents(url: hubURL.appendingPathComponent("api/v1/usb-snap"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [URLQueryItem(name: "device_id", value: deviceId)]
+        var req = URLRequest(url: comps.url!)
+        req.httpMethod = "POST"
+        req.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+        return try JSONDecoder().decode(USBSnapResponse.self, from: data)
+    }
+
+    func fetchDevUSBPorts(hubURL: URL) async throws -> DevUSBPortsResponse {
+        let req = URLRequest(url: hubURL.appendingPathComponent("api/v1/usb-ports"))
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+        return try JSONDecoder().decode(DevUSBPortsResponse.self, from: data)
+    }
+
+    func uploadMobileBirdPhoto(
+        baseURL: URL,
+        jpegData: Data,
+        species: String = "",
+        userNotes: String = "",
+        locationLabel: String = "iPhone Camera",
+        force: Bool = false,
+        bearerToken: String? = nil
+    ) async throws -> MobilePhotoUploadResponse {
+        var comps = URLComponents(url: baseURL.appendingPathComponent("api/v1/mobile/photo"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [
+            URLQueryItem(name: "species", value: species),
+            URLQueryItem(name: "user_notes", value: userNotes),
+            URLQueryItem(name: "location_label", value: locationLabel),
+            URLQueryItem(name: "force", value: force ? "true" : "false"),
+            URLQueryItem(name: "device_id", value: "iphone-camera")
+        ]
+        var req = URLRequest(url: comps.url!)
+        req.httpMethod = "POST"
+        req.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        if let token = bearerToken, !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        req.httpBody = jpegData
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+        return try JSONDecoder().decode(MobilePhotoUploadResponse.self, from: data)
+    }
+
+    func promoteRejectedPreview(hubURL: URL, sightingId: String, species: String, confidence: Double, deviceId: String) async throws {
+        var req = URLRequest(url: hubURL.appendingPathComponent("api/v1/sightings/promote"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = [
+            "sighting_id": sightingId,
+            "species": species,
+            "confidence": confidence,
+            "device_id": deviceId
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+    }
+
+    func updateFeederSettings(
+        hubURL: URL,
+        deviceId: String,
+        apiKey: String,
+        minConfidence: Double,
+        countryIso3: String,
+        admin1Region: String,
+        cooldownSec: Int
+    ) async throws {
+        var req = URLRequest(url: hubURL.appendingPathComponent("api/v1/feeder/settings/\(deviceId)"))
+        req.httpMethod = "PATCH"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
+        let body: [String: Any] = [
+            "min_confidence": minConfidence,
+            "country_iso3": countryIso3,
+            "admin1_region": admin1Region,
+            "cooldown_sec": cooldownSec,
+            "notify_squirrels": false
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+    }
+
+    func patchSighting(hubURL: String, sightingId: String, species: String? = nil, favorite: Bool? = nil, userNotes: String? = nil) async throws {
+        let base = try localBaseURL(hubURL)
+        var req = URLRequest(url: base.appendingPathComponent("api/v1/sightings/\(sightingId)"))
+        req.httpMethod = "PATCH"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = [:]
+        if let species { body["species"] = species }
+        if let favorite { body["favorite"] = favorite }
+        if let userNotes { body["user_notes"] = userNotes }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+    }
+
+    func deleteSighting(hubURL: String, sightingId: String) async throws {
+        let base = try localBaseURL(hubURL)
+        var req = URLRequest(url: base.appendingPathComponent("api/v1/sightings/\(sightingId)"))
+        req.httpMethod = "DELETE"
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+    }
+
+    // MARK: - Bird Audio Identification & Sync
+
+    func identifyBirdAudio(hubURL: String, audioData: Data, hintSpecies: String, region: String) async throws -> AudioIdentificationResult {
+        let base = try localBaseURL(hubURL)
+        var comps = URLComponents(url: base.appendingPathComponent("api/v1/audio/identify"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [
+            URLQueryItem(name: "hint_species", value: hintSpecies),
+            URLQueryItem(name: "region", value: region)
+        ]
+        var req = URLRequest(url: comps.url!)
+        req.httpMethod = "POST"
+        req.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
+        req.httpBody = audioData
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+        return try JSONDecoder().decode(AudioIdentificationResult.self, from: data)
+    }
+
+    func uploadAudioSighting(
+        hubURL: String,
+        audioData: Data,
+        species: String,
+        confidence: Double,
+        durationSec: Double,
+        vocalizationType: String,
+        fieldNote: String,
+        userNotes: String,
+        locationLabel: String
+    ) async throws -> AudioSightingUploadResponse {
+        let base = try localBaseURL(hubURL)
+        var comps = URLComponents(url: base.appendingPathComponent("api/v1/audio/sightings"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [
+            URLQueryItem(name: "species", value: species),
+            URLQueryItem(name: "confidence", value: String(format: "%.3f", confidence)),
+            URLQueryItem(name: "duration_sec", value: String(format: "%.2f", durationSec)),
+            URLQueryItem(name: "vocalization_type", value: vocalizationType),
+            URLQueryItem(name: "field_note", value: fieldNote),
+            URLQueryItem(name: "user_notes", value: userNotes),
+            URLQueryItem(name: "location_label", value: locationLabel)
+        ]
+        var req = URLRequest(url: comps.url!)
+        req.httpMethod = "POST"
+        req.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
+        req.httpBody = audioData
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+        return try JSONDecoder().decode(AudioSightingUploadResponse.self, from: data)
+    }
+
+    private func checkHTTP(_ resp: URLResponse, data: Data) throws {
+        guard let http = resp as? HTTPURLResponse else { return }
+        guard (200..<300).contains(http.statusCode) else {
+            let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
+                ?? String(data: data, encoding: .utf8)
+                ?? "HTTP \(http.statusCode)"
+            throw NSError(domain: "AvianLensAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
+        }
+    }
+}

@@ -21,8 +21,15 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <button id="btn-usb-snap" class="btn btn-primary" onclick="triggerUsbSnap()" data-tooltip="Pull a live 1024×768 photo straight from your ESP32-S3 camera over USB-C and classify it">
-          📷 Snap USB Photo
+        <input id="phone-photo-input" type="file" accept="image/*" capture="environment" class="hidden" onchange="handleWebPhotoSelected(this)">
+        <button id="btn-photo-upload" class="btn btn-primary" onclick="document.getElementById('phone-photo-input').click()" data-tooltip="Snap a bird photo with your camera or upload one to identify and add to your Life List">
+          📷 Photo ID
+        </button>
+        <button id="btn-usb-snap" class="btn btn-ghost hidden" onclick="triggerUsbSnap()" data-tooltip="Dev Bench Only: Pull a live 1024×768 photo straight from your USB-connected ESP32-S3 camera">
+          🔌 USB Snap
+        </button>
+        <button id="btn-account" class="btn btn-ghost" onclick="openAuthModal()" data-tooltip="Sign in or create an account with Email or Google SSO">
+          👤 Sign In
         </button>
         <button class="btn btn-ghost" id="theme-btn" onclick="toggleTheme()" data-tooltip="Switch between Day & Night theme (Auto follows sunset/sunrise)">
           🌙
@@ -34,12 +41,14 @@
     </div>
   </header>
 
-  <div id="dev-ab-bar" class="dev-ab-bar hidden" role="region" aria-label="Development A/B testing controls">
+  <div id="dev-ab-bar" class="dev-ab-bar hidden" role="region" aria-label="Development A/B testing and feature flags">
     <span class="dev-badge">DEV / STAGING</span>
-    <span>Live A/B Switcher:</span>
+    <span>Flags &amp; A/B:</span>
+    <button id="flag-btn-usb" onclick="toggleDevFlag('usb_snap_bench')" data-tooltip="Toggle Dev-Only USB Snap visibility (Always OFF in Prod)">USB Snap: ON</button>
     <button id="ab-btn-conf" onclick="flipDevVariant('confidence_display')" data-tooltip="Toggle confidence badge between percentage pill (A) and trust tier (B)">Badge: A</button>
     <button id="ab-btn-layout" onclick="flipDevVariant('feed_layout')" data-tooltip="Toggle feed between 3-col editorial grid (A) and wide showcase cards (B)">Layout: A</button>
-    <a href="/api/v1/experiments/summary" target="_blank" style="color:#C4B5FD;font-weight:700" data-tooltip="View live JSON A/B conversion event metrics">Metrics JSON →</a>
+    <a href="/api/v1/flags" target="_blank" style="color:#9BE8C5;font-weight:700" data-tooltip="Inspect Prod/Dev/App feature flag matrix JSON">Flags JSON</a>
+    <a href="/api/v1/experiments/summary" target="_blank" style="color:#C4B5FD;font-weight:700" data-tooltip="View live JSON A/B conversion event metrics">Metrics →</a>
   </div>
 
   <div id="demo-banner" class="demo-strip hidden" role="status">
@@ -123,9 +132,16 @@
           <p class="panel-sub">Live status from your XIAO ESP32-S3 Sense.</p>
           <div id="telemetry-rows"></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">
-            <button class="btn btn-primary" onclick="triggerUsbSnap()" data-tooltip="Capture a live frame from your USB-connected ESP32-S3 camera right now">📷 Snap Live USB Photo</button>
-            <button class="btn btn-subtle" onclick="queueRemoteSnap()" data-tooltip="Ask a wireless solar feeder to take a diagnostic photo on its next wake">📡 Queue Wi-Fi Snapshot</button>
+            <button class="btn btn-primary" onclick="queueRemoteSnap()" data-tooltip="Ask a wireless solar feeder on your local Wi-Fi to take a diagnostic photo on its next wake">📡 Queue Wi-Fi Snapshot</button>
             <a class="btn btn-subtle" href="/setup" data-tooltip="Configure home 2.4 GHz Wi-Fi over USB-C or Bluetooth LE">⚙️ Wi-Fi / BLE Setup</a>
+          </div>
+          <div id="dev-usb-bench-box" class="hidden" style="margin-top:14px;padding:12px;border-radius:12px;background:var(--surface-alt);border:1px dashed var(--accent)">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+              <strong style="font-size:13px">🔌 Dev Bench: Direct USB-C Snap</strong>
+              <span style="font-size:11px;font-weight:800;color:var(--accent)">DEV ONLY (OFF IN PROD)</span>
+            </div>
+            <div id="dev-usb-port-status" style="font-size:12px;color:var(--ink-soft);margin-bottom:10px">Detects ESP32-S3 even while an iPhone is connected over USB.</div>
+            <button class="btn btn-primary" onclick="triggerUsbSnap()" data-tooltip="Capture a live frame from your USB-connected ESP32-S3 camera right now">📷 Snap Live USB Photo</button>
           </div>
         </div>
 
@@ -196,6 +212,11 @@
   <!-- Viewport-Fixed Overlays (Direct children of <body> so position:fixed ALWAYS locks to viewport!) -->
   <div id="lightbox" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="lb-title" onclick="if(event.target===this)closeLightbox()">
     <div class="modal-card" id="lightbox-content"></div>
+  </div>
+
+  <!-- Account Sign-In / Sign-Up & Google SSO Modal -->
+  <div id="auth-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title" onclick="if(event.target===this)closeAuthModal()">
+    <div class="modal-card" style="max-width:440px" id="auth-modal-content"></div>
   </div>
 
   <!-- Non-Blurred Spotlight Highlight + Scroll-Locked Compact Guided Tour Popover -->

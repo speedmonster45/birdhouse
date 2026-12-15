@@ -8,10 +8,11 @@ from typing import Optional
 DATA_DIR = Path(os.getenv("DATA_DIR", "./data"))
 IMG_DIR = DATA_DIR / "images"
 THUMB_DIR = DATA_DIR / "thumbs"
+AUDIO_DIR = DATA_DIR / "audio"
 OTA_DIR = DATA_DIR / "ota"
 DB_PATH = DATA_DIR / "feeder.db"
 
-for _d in (IMG_DIR, THUMB_DIR, OTA_DIR):
+for _d in (IMG_DIR, THUMB_DIR, AUDIO_DIR, OTA_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 
@@ -53,7 +54,12 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 user_corrected_species TEXT,
                 notified INTEGER DEFAULT 0,
                 favorite INTEGER DEFAULT 0,
-                user_notes TEXT DEFAULT ''
+                user_notes TEXT DEFAULT '',
+                media_type TEXT DEFAULT 'photo',
+                audio_path TEXT DEFAULT '',
+                audio_duration_sec REAL DEFAULT 0.0,
+                location_label TEXT DEFAULT '',
+                owner_user_id TEXT DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_sightings_time ON sightings(timestamp DESC);
             CREATE INDEX IF NOT EXISTS idx_sightings_species ON sightings(is_bird, verified_species);
@@ -85,5 +91,10 @@ def init_db(db_path: Optional[Path] = None) -> None:
         # Safe forward migrations for existing local databases
         _ensure_column(conn, "sightings", "favorite", "INTEGER DEFAULT 0")
         _ensure_column(conn, "sightings", "user_notes", "TEXT DEFAULT ''")
+        _ensure_column(conn, "sightings", "media_type", "TEXT DEFAULT 'photo'")
+        _ensure_column(conn, "sightings", "audio_path", "TEXT DEFAULT ''")
+        _ensure_column(conn, "sightings", "audio_duration_sec", "REAL DEFAULT 0.0")
+        _ensure_column(conn, "sightings", "location_label", "TEXT DEFAULT ''")
+        _ensure_column(conn, "sightings", "owner_user_id", "TEXT DEFAULT ''")
         _ensure_column(conn, "feeder_status", "min_confidence", "REAL DEFAULT 0.85")
         _ensure_column(conn, "feeder_status", "rejected_count", "INTEGER DEFAULT 0")

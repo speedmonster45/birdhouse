@@ -1,0 +1,184 @@
+import SwiftUI
+
+struct TopBarView: View {
+    @EnvironmentObject var theme: ThemeManager
+    @EnvironmentObject var networkGuard: LocalNetworkGuard
+    @EnvironmentObject var flags: FeatureFlagStore
+    @EnvironmentObject var auth: AuthManager
+    @EnvironmentObject var store: AvianLensStore
+
+    var body: some View {
+        let p = theme.palette
+        VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                // Iconic Bird Brand Mark — tapping slides open the Interactive 3D Birdhouse & Bird Model!
+                Button {
+                    guard flags.showcase3DModel else { return }
+                    store.closeTourOnly()
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+                        store.is3DShowcaseOpen = true
+                    }
+                } label: {
+                    Text("🐦")
+                        .font(.system(size: 19))
+                        .frame(width: 38, height: 38)
+                        .background(
+                            LinearGradient(
+                                colors: [Color(hex: 0xE86445), Color(hex: 0xE89B2D)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .shadow(color: Color(hex: 0xE86445).opacity(0.4), radius: 7, x: 0, y: 3)
+                }
+                .accessibilityLabel("Open 3D Birdhouse & Bird Model")
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("AvianLens S3")
+                        .font(SanctuaryFont.serif(18, weight: .bold))
+                        .foregroundColor(Color(hex: 0xF7F5F0))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(statusDotColor)
+                            .frame(width: 7, height: 7)
+                        Text(store.headerSubtitle)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(Color(hex: 0xB8CEC8))
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 2)
+
+                HStack(spacing: 6) {
+                    // Phone Camera Bird Photo Capture Button
+                    if flags.phoneCameraCapture {
+                        Button {
+                            store.isPhoneCameraOpen = true
+                        } label: {
+                            Image(systemName: "camera.fill")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .frame(width: 34, height: 34)
+                                .background(p.accent)
+                                .foregroundColor(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .accessibilityLabel("Snap Bird Photo with iPhone Camera")
+                        .tourTarget(.captureAction)
+                    }
+
+                    // Account / Google SSO Button
+                    if flags.googleSSOAuth {
+                        Button {
+                            store.isAccountSheetOpen = true
+                        } label: {
+                            if let user = auth.currentUser {
+                                Text(String(user.displayName.prefix(1)).uppercased())
+                                    .font(.system(size: 13, weight: .heavy))
+                                    .foregroundColor(.white)
+                                    .frame(width: 34, height: 34)
+                                    .background(Color(hex: 0x25A168))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            } else {
+                                Image(systemName: "person.crop.circle")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 34, height: 34)
+                                    .background(Color.white.opacity(0.13))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                        }
+                        .accessibilityLabel("Account & Google Sign In")
+                    }
+
+                    // Day / Night Cycle Toggle
+                    Button {
+                        theme.toggleManualTheme()
+                    } label: {
+                        Text(theme.isNightActive ? "☀️" : "🌙")
+                            .font(.system(size: 14))
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.13))
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .accessibilityLabel("Switch Day and Night Cycle")
+
+                    // Refresh Button
+                    Button {
+                        Task { await store.refreshAll() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .rotationEffect(.degrees(store.isRefreshing ? 360 : 0))
+                            .animation(store.isRefreshing ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default, value: store.isRefreshing)
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.13))
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .accessibilityLabel("Refresh Sanctuary")
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(
+                LinearGradient(
+                    colors: [p.brandDeep, p.brand],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .ignoresSafeArea(edges: .top)
+            )
+
+            // Sample Showcase Strip (matches web app demo-strip!)
+            if store.showcaseActive {
+                HStack(spacing: 8) {
+                    Text("✨ Sample Showcase Active")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(p.warnInk)
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    Button("Guided Tour") {
+                        store.openTour(step: 0)
+                    }
+                    .font(.system(size: 11.5, weight: .bold))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(p.warnInk)
+                    .foregroundColor(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+
+                    Button("Hide") {
+                        store.setShowcaseEnabled(false)
+                    }
+                    .font(.system(size: 11.5, weight: .bold))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(p.warnInk.opacity(0.16))
+                    .foregroundColor(p.warnInk)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(p.warnBg)
+                .overlay(Rectangle().fill(p.border).frame(height: 1), alignment: .bottom)
+            }
+        }
+    }
+
+    private var statusDotColor: Color {
+        if store.hubConnected && store.feederStatus.online {
+            return Color(hex: 0x4ADE80)
+        } else if networkGuard.isOnWiFi {
+            return Color(hex: 0xF59E0B)
+        } else {
+            return Color(hex: 0x38BDF8)
+        }
+    }
+}

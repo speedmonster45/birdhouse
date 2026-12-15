@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import time
@@ -12,16 +13,32 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import Cookie, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from app.auth import (
+    SESSION_COOKIE_NAME,
+    SESSION_TTL_SEC,
+    build_google_authorize_url,
+    complete_google_oauth_callback,
+    extract_session_token,
+    get_current_user,
+    get_google_client_id,
+    init_auth_tables,
+    is_google_sso_configured,
+    login_with_email,
+    revoke_session,
+    signup_with_email,
+    verify_google_id_token,
+)
 from app.classifier import (
     GoogleBirdClassifier,
+    analyze_bird_audio_with_llm,
     analyze_with_llm,
     hamming_distance_hex,
 )
-from app.db import IMG_DIR, OTA_DIR, THUMB_DIR, get_conn, init_db
+from app.db import AUDIO_DIR, IMG_DIR, OTA_DIR, THUMB_DIR, get_conn, init_db
 from app.experiments import (
     APP_ENV,
     EXPERIMENTS,
@@ -32,6 +49,7 @@ from app.experiments import (
     record_ab_event,
     track_visitor,
 )
+from app.feature_flags import get_all_flags_payload, get_flag, set_dev_override
 
 load_dotenv()
 
@@ -48,6 +66,7 @@ STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
 init_db()
 init_ab_tables()
+init_auth_tables()
 classifier = GoogleBirdClassifier()
 
 app = FastAPI(title="AvianLens S3 Smart Bird Feeder API", version="1.1.0")
@@ -59,12 +78,39 @@ app.add_middleware(
 )
 app.mount("/images", StaticFiles(directory=str(IMG_DIR)), name="images")
 app.mount("/thumbs", StaticFiles(directory=str(THUMB_DIR)), name="thumbs")
+app.mount("/audio", StaticFiles(directory=str(AUDIO_DIR)), name="audio")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+ALLOW_WAN_REMOTE_CONTROL = os.getenv("ALLOW_WAN_REMOTE_CONTROL", "false").lower() == "true"
 
 
 def _check_api_key(x_api_key: str) -> None:
     if x_api_key != API_KEY:
         raise HTTPException(status_code=401, detail="Invalid API key")
+
+
+def _assert_local_network_client(request: Request, x_api_key: str = "") -> None:
+    """Restricts feeder remote-control operations strictly to clients on this local Wi-Fi/LAN.
+    Blocks external/WAN requests so no one outside the local network can control cameras."""
+    if x_api_key and x_api_key != API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid API key")
+    if ALLOW_WAN_REMOTE_CONTROL:
+        return
+    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    host = forwarded or (request.client.host if request.client else "")
+    if not host or host in ("testclient", "localhost"):
+        return
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local:
+            return
+    except ValueError:
+        if host.endswith(".local"):
+            return
+    raise HTTPException(
+        status_code=403,
+        detail="Remote feeder control is restricted strictly to devices on the same local Wi-Fi network.",
+    )
 
 
 def _get_device_min_confidence(device_id: str) -> float:
@@ -183,10 +229,148 @@ def web_app_dashboard():
 def health():
     return {
         "status": "ok",
-        "version": "1.2.0",
+        "version": "1.4.0",
         "env": APP_ENV,
         "min_confidence": DEFAULT_MIN_CONFIDENCE,
+        "google_sso_configured": is_google_sso_configured(),
+        "flags": get_all_flags_payload("web")["flags"],
     }
+
+
+# ============================================================================
+# FEATURE FLAGS (PROD / DEV / APP SEGREGATED)
+# ============================================================================
+@app.get("/api/v1/flags")
+def list_feature_flags(surface: str = "web"):
+    safe_surface = "app" if surface.lower() == "app" else "web"
+    return get_all_flags_payload(surface=safe_surface)
+
+
+class FlagTogglePayload(BaseModel):
+    key: str
+    enabled: bool
+
+
+@app.patch("/api/v1/flags")
+def toggle_dev_feature_flag(body: FlagTogglePayload):
+    if APP_ENV != "dev":
+        raise HTTPException(
+            status_code=403,
+            detail="Runtime feature flag toggles are restricted to Dev/Staging environments.",
+        )
+    if not set_dev_override(body.key, body.enabled):
+        raise HTTPException(status_code=404, detail=f"Unknown feature flag '{body.key}'.")
+    return get_all_flags_payload(surface="web")
+
+
+# ============================================================================
+# CROSS-PLATFORM USER ACCOUNTS & GOOGLE SSO (WEB PROD + NATIVE IPHONE APP)
+# ============================================================================
+def _set_session_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=SESSION_TTL_SEC,
+        httponly=True,
+        samesite="lax",
+    )
+
+
+@app.get("/api/v1/auth/config")
+def auth_config():
+    return {
+        "enabled": get_flag("google_sso_auth"),
+        "google_enabled": is_google_sso_configured(),
+        "google_client_id": get_google_client_id() if is_google_sso_configured() else "",
+        "providers": ["email", "google"] if is_google_sso_configured() else ["email"],
+        "env": APP_ENV,
+    }
+
+
+class EmailSignupPayload(BaseModel):
+    email: str
+    password: str
+    display_name: str = ""
+    device_label: str = "web"
+
+
+@app.post("/api/v1/auth/signup")
+def auth_signup(body: EmailSignupPayload, response: Response):
+    user, token = signup_with_email(
+        email=body.email,
+        password=body.password,
+        display_name=body.display_name,
+        device_label=body.device_label,
+    )
+    _set_session_cookie(response, token)
+    return {"status": "ok", "user": user, "token": token}
+
+
+class EmailLoginPayload(BaseModel):
+    email: str
+    password: str
+    device_label: str = "web"
+
+
+@app.post("/api/v1/auth/login")
+def auth_login(body: EmailLoginPayload, response: Response):
+    user, token = login_with_email(
+        email=body.email,
+        password=body.password,
+        device_label=body.device_label,
+    )
+    _set_session_cookie(response, token)
+    return {"status": "ok", "user": user, "token": token}
+
+
+@app.post("/api/v1/auth/logout")
+def auth_logout(request: Request, response: Response):
+    revoke_session(extract_session_token(request))
+    response.delete_cookie(SESSION_COOKIE_NAME)
+    return {"status": "logged_out"}
+
+
+@app.get("/api/v1/auth/me")
+def auth_me(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return {"authenticated": False, "user": None}
+    return {"authenticated": True, "user": user}
+
+
+@app.get("/api/v1/auth/google/start")
+def auth_google_start(request: Request, platform: str = "web", redirect_scheme: str = "avianlens"):
+    url = build_google_authorize_url(request, platform=platform, redirect_scheme=redirect_scheme)
+    return RedirectResponse(url=url, status_code=302)
+
+
+@app.get("/api/v1/auth/google/callback")
+async def auth_google_callback(code: str = "", state: str = "", error: str = ""):
+    if error:
+        raise HTTPException(status_code=400, detail=f"Google sign-in cancelled: {error}")
+    if not code or not state:
+        raise HTTPException(status_code=400, detail="Missing OAuth code or state.")
+
+    user, token, meta = await complete_google_oauth_callback(code=code, state=state)
+    if meta.get("platform") == "ios":
+        scheme = meta.get("redirect_scheme", "avianlens")
+        return RedirectResponse(url=f"{scheme}://auth/callback?token={token}", status_code=302)
+
+    resp = RedirectResponse(url="/?auth=google_ok", status_code=302)
+    _set_session_cookie(resp, token)
+    return resp
+
+
+class GoogleIdTokenPayload(BaseModel):
+    id_token: str
+    device_label: str = "ios_google_sso"
+
+
+@app.post("/api/v1/auth/google/id-token")
+async def auth_google_id_token(body: GoogleIdTokenPayload, response: Response):
+    user, token = await verify_google_id_token(body.id_token, device_label=body.device_label)
+    _set_session_cookie(response, token)
+    return {"status": "ok", "user": user, "token": token}
 
 
 # ============================================================================
@@ -363,7 +547,8 @@ _USB_SERIAL_LOCK = __import__("threading").Lock()
 
 
 def _discover_esp32_usb_port(preferred_port: str = "") -> str:
-    """Auto-discovers the active ESP32-S3 USB-CDC port across unplug/replug re-enumeration."""
+    """Auto-discovers the active ESP32-S3 USB-CDC port even while an iPhone is connected over USB.
+    Explicitly ignores Apple/iPhone USB devices (VID 0x05AC) and targets Espressif (VID 0x303A)."""
     import glob
 
     try:
@@ -374,8 +559,13 @@ def _discover_esp32_usb_port(preferred_port: str = "") -> str:
         for p in ports:
             if getattr(p, "vid", None) == 0x303A and p.device:
                 return p.device
-        # 2. Any /dev/cu.usbmodem* or /dev/ttyACM* reported by pyserial
+        # 2. Any non-Apple /dev/cu.usbmodem* or /dev/ttyACM* reported by pyserial
         for p in ports:
+            if getattr(p, "vid", None) == 0x05AC:
+                continue  # Skip Apple iPhone / iPad USB composite devices!
+            desc = f"{getattr(p, 'description', '')} {getattr(p, 'manufacturer', '')}".lower()
+            if "apple" in desc or "iphone" in desc or "bluetooth" in desc:
+                continue
             dev = getattr(p, "device", "") or ""
             if "usbmodem" in dev or "ttyACM" in dev or "usbserial" in dev:
                 return dev
@@ -406,6 +596,42 @@ def _discover_esp32_usb_port(preferred_port: str = "") -> str:
         status_code=404,
         detail="ESP32-S3 USB port not found. Wait 2 seconds after replugging USB-C and try again.",
     )
+
+
+@app.get("/api/v1/usb-ports")
+def list_dev_usb_ports(request: Request):
+    """Dev-only USB bench diagnostic showing ESP32-S3 port alongside connected iPhone."""
+    if not get_flag("usb_snap_bench"):
+        raise HTTPException(status_code=403, detail="USB Bench tools are disabled in Production.")
+    _assert_local_network_client(request)
+    esp_port = ""
+    devices = []
+    try:
+        from serial.tools import list_ports
+
+        for p in list_ports.comports():
+            vid = getattr(p, "vid", None)
+            is_esp = vid == 0x303A
+            is_apple = vid == 0x05AC
+            if is_esp and not esp_port:
+                esp_port = p.device
+            devices.append(
+                {
+                    "device": p.device,
+                    "description": getattr(p, "description", ""),
+                    "vid": f"0x{vid:04X}" if vid else "",
+                    "is_esp32": is_esp,
+                    "is_apple_device": is_apple,
+                }
+            )
+    except Exception:
+        pass
+    return {
+        "usb_snap_enabled": True,
+        "esp32_port": esp_port,
+        "esp32_detected": bool(esp_port),
+        "ports": devices,
+    }
 
 
 def _capture_usb_jpeg_with_retry(preferred_port: str) -> bytes:
@@ -486,11 +712,18 @@ def _capture_usb_jpeg_with_retry(preferred_port: str) -> bytes:
 
 @app.post("/api/v1/usb-snap")
 async def usb_snap_from_esp32(
+    request: Request,
     force: bool = False,
     port: str = "",
     device_id: str = "feeder-01",
 ):
-    """Captures a live JPEG from XIAO ESP32-S3 Sense over USB-C and enforces the >= 85% match gate."""
+    """Dev-only: Captures a live JPEG from XIAO ESP32-S3 Sense over USB-C (even while iPhone is connected)."""
+    if not get_flag("usb_snap_bench"):
+        raise HTTPException(
+            status_code=403,
+            detail="USB Snap is a Dev Bench feature and is disabled in Production.",
+        )
+    _assert_local_network_client(request)
     img_bytes = _capture_usb_jpeg_with_retry(port)
 
     now = int(time.time())
@@ -1013,12 +1246,15 @@ def update_sighting(sighting_id: str, body: SightingUpdatePayload):
 @app.delete("/api/v1/sightings/{sighting_id}")
 def delete_sighting(sighting_id: str):
     with get_conn() as conn:
-        row = conn.execute("SELECT image_path, thumb_path FROM sightings WHERE id=?", (sighting_id,)).fetchone()
+        row = conn.execute("SELECT image_path, thumb_path, audio_path FROM sightings WHERE id=?", (sighting_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Sighting not found")
         conn.execute("DELETE FROM sightings WHERE id=?", (sighting_id,))
-    (IMG_DIR / f"{Path(sighting_id).name}.jpg").unlink(missing_ok=True)
-    (THUMB_DIR / f"{Path(sighting_id).name}.jpg").unlink(missing_ok=True)
+    safe_id = Path(sighting_id).name
+    (IMG_DIR / f"{safe_id}.jpg").unlink(missing_ok=True)
+    (THUMB_DIR / f"{safe_id}.jpg").unlink(missing_ok=True)
+    for ext in ("m4a", "wav", "mp3", "aac"):
+        (AUDIO_DIR / f"{safe_id}.{ext}").unlink(missing_ok=True)
     return {"status": "deleted"}
 
 
@@ -1029,14 +1265,22 @@ def get_lifelist():
             """
             SELECT COALESCE(user_corrected_species, verified_species) AS species,
                    COUNT(*) AS visits,
+                   SUM(CASE WHEN COALESCE(media_type, 'photo') = 'photo' THEN 1 ELSE 0 END) AS seen_count,
+                   SUM(CASE WHEN COALESCE(media_type, 'photo') = 'audio' THEN 1 ELSE 0 END) AS heard_count,
                    MIN(timestamp) AS first_seen,
                    MAX(timestamp) AS last_seen,
                    MAX(classifier_confidence) AS best_confidence,
                    SUM(COALESCE(favorite, 0)) AS favorites,
                    (SELECT image_path FROM sightings s2
                     WHERE s2.is_bird = 1
+                      AND COALESCE(s2.media_type, 'photo') = 'photo'
                       AND COALESCE(s2.user_corrected_species, s2.verified_species) = COALESCE(s1.user_corrected_species, s1.verified_species)
-                    ORDER BY s2.classifier_confidence DESC, s2.timestamp DESC LIMIT 1) AS best_image
+                    ORDER BY s2.classifier_confidence DESC, s2.timestamp DESC LIMIT 1) AS best_image,
+                   (SELECT audio_path FROM sightings s3
+                    WHERE s3.is_bird = 1
+                      AND COALESCE(s3.media_type, 'photo') = 'audio'
+                      AND COALESCE(s3.user_corrected_species, s3.verified_species) = COALESCE(s1.user_corrected_species, s1.verified_species)
+                    ORDER BY s3.timestamp DESC LIMIT 1) AS latest_audio
             FROM sightings s1
             WHERE is_bird = 1
             GROUP BY species
@@ -1044,6 +1288,225 @@ def get_lifelist():
             """
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+# ============================================================================
+# ON-THE-GO BIRD SONG AUDIO CAPTURE & IDENTIFICATION
+# ============================================================================
+@app.post("/api/v1/audio/identify")
+async def identify_bird_audio(
+    request: Request,
+    hint_species: str = "",
+    region: str = "USA / NC",
+):
+    """Identifies a recorded bird song/call (m4a/wav) using Gemini 2.5 Flash or graceful fallback."""
+    audio_bytes = await request.body()
+    if len(audio_bytes) < 256:
+        raise HTTPException(status_code=400, detail="Audio clip is empty or too short.")
+    content_type = (request.headers.get("content-type") or "audio/mp4").split(";")[0].strip()
+    if not content_type.startswith("audio/"):
+        content_type = "audio/mp4"
+
+    result = analyze_bird_audio_with_llm(
+        audio_bytes=audio_bytes,
+        mime_type=content_type,
+        hint_species=hint_species,
+        region_hint=region,
+    )
+    return {
+        "status": "ok",
+        "is_bird_sound": result.is_bird_sound,
+        "species": result.species,
+        "confidence": round(float(result.confidence), 3),
+        "vocalization_type": result.vocalization_type,
+        "field_note": result.field_note,
+        "top3": [{"species": c.species, "confidence": round(float(c.confidence), 3)} for c in result.top3],
+    }
+
+
+@app.post("/api/v1/audio/sightings")
+async def create_audio_sighting(
+    request: Request,
+    species: str = "",
+    confidence: float = 0.88,
+    duration_sec: float = 0.0,
+    vocalization_type: str = "Field Recording",
+    field_note: str = "",
+    user_notes: str = "",
+    location_label: str = "On the Go",
+    device_id: str = "iphone-field-mic",
+):
+    """Saves an on-the-go bird song recording straight to Sightings & Life List."""
+    audio_bytes = await request.body()
+    if len(audio_bytes) < 128:
+        raise HTTPException(status_code=400, detail="Audio clip is empty or too short.")
+
+    content_type = (request.headers.get("content-type") or "audio/mp4").split(";")[0].strip()
+    ext = "wav" if "wav" in content_type else "m4a"
+    sighting_id = f"aud-{uuid.uuid4().hex[:10]}"
+    audio_file = AUDIO_DIR / f"{sighting_id}.{ext}"
+    audio_file.write_bytes(audio_bytes)
+
+    resolved_species = species.strip()
+    resolved_conf = max(0.0, min(1.0, float(confidence)))
+    resolved_note = field_note.strip()
+    resolved_behavior = vocalization_type.strip() or "Field Recording"
+    top3 = []
+
+    if not resolved_species:
+        ai = analyze_bird_audio_with_llm(
+            audio_bytes=audio_bytes,
+            mime_type=content_type if content_type.startswith("audio/") else "audio/mp4",
+        )
+        resolved_species = ai.species
+        resolved_conf = float(ai.confidence)
+        resolved_behavior = ai.vocalization_type
+        resolved_note = resolved_note or ai.field_note
+        top3 = [{"species": c.species, "confidence": round(float(c.confidence), 3)} for c in ai.top3]
+    else:
+        top3 = [{"species": resolved_species, "confidence": round(resolved_conf, 3)}]
+
+    if not resolved_note:
+        resolved_note = f"Captured bird song on the go ({location_label})."
+
+    now = int(time.time())
+    audio_url = f"/audio/{sighting_id}.{ext}"
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO sightings (
+                id, device_id, timestamp, image_path, thumb_path, trigger_reason, distance_mm,
+                dhash_hex, taxon_class, classifier_species, classifier_confidence, top3_json,
+                verified_species, is_bird, plumage_notes, behavior, field_note, seed_low,
+                user_corrected_species, notified, favorite, user_notes,
+                media_type, audio_path, audio_duration_sec, location_label
+            ) VALUES (?, ?, ?, '', '', 'audio_field_catch', 0, '', 'aves', ?, ?, ?, ?, 1,
+                      ?, ?, ?, 0, NULL, 0, 0, ?, 'audio', ?, ?, ?)
+            """,
+            (
+                sighting_id,
+                device_id,
+                now,
+                resolved_species,
+                resolved_conf,
+                json.dumps(top3),
+                resolved_species,
+                f"Acoustic capture ({resolved_behavior})",
+                resolved_behavior,
+                resolved_note,
+                user_notes.strip(),
+                audio_url,
+                float(duration_sec),
+                location_label.strip() or "On the Go",
+            ),
+        )
+
+    return {
+        "status": "ok",
+        "sighting_id": sighting_id,
+        "species": resolved_species,
+        "confidence": round(resolved_conf, 3),
+        "media_type": "audio",
+        "audio_path": audio_url,
+        "audio_duration_sec": float(duration_sec),
+        "location_label": location_label.strip() or "On the Go",
+    }
+
+
+# ============================================================================
+# PHONE CAMERA / WEB UPLOAD BIRD PHOTO CAPTURE & CLASSIFICATION
+# ============================================================================
+@app.post("/api/v1/mobile/photo")
+async def capture_mobile_bird_photo(
+    request: Request,
+    species: str = "",
+    user_notes: str = "",
+    location_label: str = "Phone Camera",
+    force: bool = False,
+    device_id: str = "iphone-camera",
+):
+    """Classifies a bird photo taken with the user's phone camera (or web upload) and adds it to Feed & Life List."""
+    if not get_flag("phone_camera_capture"):
+        raise HTTPException(status_code=403, detail="Phone camera bird capture is disabled by feature flag.")
+
+    img_bytes = await request.body()
+    if len(img_bytes) < 500:
+        raise HTTPException(status_code=400, detail="Photo payload is empty or invalid.")
+
+    now = int(time.time())
+    sighting_id = f"cam-{uuid.uuid4().hex[:10]}"
+    img_path = IMG_DIR / f"{sighting_id}.jpg"
+    thumb_path = THUMB_DIR / f"{sighting_id}.jpg"
+    img_path.write_bytes(img_bytes)
+
+    cls_out = classifier.predict(img_bytes, img_path, thumb_path)
+    llm = analyze_with_llm(img_bytes, cls_out)
+    user = get_current_user(request)
+    owner_id = user["id"] if user else ""
+
+    final_species = species.strip() or llm.verified_species
+    is_override = bool(species.strip())
+    min_conf = DEFAULT_MIN_CONFIDENCE
+
+    if not force and not is_override and (not llm.is_bird or cls_out.confidence < min_conf):
+        return {
+            "status": "needs_confirmation",
+            "accepted": False,
+            "sighting_id": sighting_id,
+            "species": final_species,
+            "confidence": cls_out.confidence,
+            "threshold": min_conf,
+            "top3": cls_out.top3,
+            "field_note": llm.field_note,
+            "plumage_notes": llm.plumage_notes,
+            "preview_url": f"/images/{sighting_id}.jpg",
+            "message": f"Best guess: {final_species} ({int(cls_out.confidence * 100)}%). Confirm or pick species to save.",
+        }
+
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO sightings (
+                id, device_id, timestamp, image_path, thumb_path, trigger_reason, distance_mm,
+                dhash_hex, taxon_class, classifier_species, classifier_confidence, top3_json,
+                verified_species, is_bird, plumage_notes, behavior, field_note, seed_low,
+                user_corrected_species, notified, favorite, user_notes,
+                media_type, audio_path, audio_duration_sec, location_label, owner_user_id
+            ) VALUES (?, ?, ?, ?, ?, 'phone_camera', 0, ?, 'aves', ?, ?, ?, ?, 1,
+                      ?, ?, ?, 0, ?, 0, 0, ?, 'photo', '', 0.0, ?, ?)
+            """,
+            (
+                sighting_id,
+                device_id,
+                now,
+                f"/images/{sighting_id}.jpg",
+                f"/thumbs/{sighting_id}.jpg",
+                cls_out.dhash_hex,
+                cls_out.top_species,
+                cls_out.confidence,
+                json.dumps(cls_out.top3),
+                final_species,
+                llm.plumage_notes,
+                llm.behavior or "Photographed in the field",
+                llm.field_note or f"Captured with phone camera ({location_label}).",
+                species.strip() or None,
+                user_notes.strip(),
+                location_label.strip() or "Phone Camera",
+                owner_id,
+            ),
+        )
+
+    return {
+        "status": "ok",
+        "accepted": True,
+        "sighting_id": sighting_id,
+        "species": final_species,
+        "confidence": cls_out.confidence,
+        "top3": cls_out.top3,
+        "field_note": llm.field_note,
+        "image_path": f"/images/{sighting_id}.jpg",
+        "location_label": location_label.strip() or "Phone Camera",
+    }
 
 
 @app.get("/api/v1/analytics")
@@ -1116,8 +1579,32 @@ def get_feeder_status(device_id: str):
     }
 
 
+@app.get("/api/v1/feeders")
+def list_local_feeders(request: Request, x_api_key: str = Header(default="")):
+    """Lists ONLY feeders registered on this local LAN hub."""
+    _assert_local_network_client(request, x_api_key)
+    now = int(time.time())
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM feeder_status ORDER BY last_seen DESC").fetchall()
+    out = []
+    for row in rows:
+        mv = row["battery_mv"]
+        pct = max(0, min(100, int((mv - 3200) / (4180 - 3200) * 100))) if mv > 0 else 0
+        out.append({
+            **dict(row),
+            "online": (now - row["last_seen"]) < 3600,
+            "battery_pct": pct,
+        })
+    return out
+
+
 @app.post("/api/v1/feeder/check/{device_id}")
-def request_remote_check(device_id: str):
+def request_remote_check(
+    device_id: str,
+    request: Request,
+    x_api_key: str = Header(default=""),
+):
+    _assert_local_network_client(request, x_api_key)
     with get_conn() as conn:
         conn.execute(
             """
@@ -1139,7 +1626,13 @@ class DeviceSettingsPayload(BaseModel):
 
 
 @app.patch("/api/v1/feeder/settings/{device_id}")
-def update_device_settings(device_id: str, body: DeviceSettingsPayload):
+def update_device_settings(
+    device_id: str,
+    body: DeviceSettingsPayload,
+    request: Request,
+    x_api_key: str = Header(default=""),
+):
+    _assert_local_network_client(request, x_api_key)
     clamped_conf = max(0.50, min(0.99, float(body.min_confidence)))
     with get_conn() as conn:
         conn.execute(

@@ -1,0 +1,592 @@
+import SwiftUI
+
+struct FeederSettingsView: View {
+    @EnvironmentObject var theme: ThemeManager
+    @EnvironmentObject var networkGuard: LocalNetworkGuard
+    @EnvironmentObject var flags: FeatureFlagStore
+    @EnvironmentObject var auth: AuthManager
+    @EnvironmentObject var store: AvianLensStore
+
+    @State private var cooldownText: String = "30"
+    @State private var showManualPairAlert = false
+    @State private var newDeviceId = "feeder-02"
+    @State private var newDisplayName = "Patio Feeder"
+    @State private var newHubURL = "http://avianlens.local:8000"
+    @State private var newApiKey = "dev-feeder-key"
+    @State private var manualPairError: String?
+
+    var body: some View {
+        let p = theme.palette
+        let st = store.feederStatus
+        let confPct = Int(store.minConfidencePct.rounded())
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                // 0. Cross-Platform Account & Google SSO Card (Prod + App)
+                if flags.googleSSOAuth {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Account & Google SSO")
+                                    .font(SanctuaryFont.serif(19, weight: .bold))
+                                    .foregroundColor(p.ink)
+                                Text(auth.currentUser != nil
+                                     ? "Signed in as \(auth.currentUser!.displayName) (\(auth.currentUser!.email))"
+                                     : "Sign in or sign up with Email or Google SSO — shared with AvianLens Web Prod.")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(p.inkSoft)
+                            }
+                            Spacer()
+                            Image(systemName: auth.isSignedIn ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+                                .font(.system(size: 24))
+                                .foregroundColor(auth.isSignedIn ? p.sageInk : p.accent)
+                        }
+
+                        Button {
+                            store.isAccountSheetOpen = true
+                        } label: {
+                            Text(auth.isSignedIn ? "Manage Account & Sign Out" : "Sign In / Continue with Google")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(auth.isSignedIn ? p.surfaceAlt : p.accent)
+                                .foregroundColor(auth.isSignedIn ? p.ink : .white)
+                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(auth.isSignedIn ? p.border : Color.clear, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 11))
+                        }
+                    }
+                    .padding(16)
+                    .background(p.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(p.border, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .shadow(color: p.shadowColor, radius: 10, x: 0, y: 4)
+                }
+
+                // 1. Local Wi-Fi Isolation & Paired Devices Panel
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Local Wi-Fi & Paired Devices")
+                                .font(SanctuaryFont.serif(19, weight: .bold))
+                                .foregroundColor(p.ink)
+                            Text("Strict LAN-only control — only YOUR paired feeders on this home Wi-Fi can be controlled.")
+                                .font(.system(size: 12.5))
+                                .foregroundColor(p.inkSoft)
+                        }
+                        Spacer()
+                        Image(systemName: networkGuard.isOnWiFi ? "lock.shield.fill" : "wifi.slash")
+                            .font(.system(size: 22))
+                            .foregroundColor(networkGuard.isOnWiFi ? p.sageInk : p.amber)
+                    }
+
+                    // Live Network Status Pill
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(networkGuard.isOnWiFi ? Color(hex: 0x4ADE80) : p.amber)
+                            .frame(width: 9, height: 9)
+                        Text(networkGuard.connectionSummary)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(networkGuard.isOnWiFi ? p.sageInk : p.warnInk)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(networkGuard.isOnWiFi ? p.sageBg : p.warnBg)
+                    .clipShape(RoundedRectangle(cornerRadius: 11))
+
+                    // Paired Feeders Whitelist
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("AUTHORIZED PAIRED FEEDERS (\(networkGuard.pairedFeeders.count))")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(p.inkSoft)
+
+                        ForEach(networkGuard.pairedFeeders) { feeder in
+                            let isSelected = feeder.id == networkGuard.activeFeeder?.id
+                            HStack(spacing: 10) {
+                                Button {
+                                    networkGuard.selectActiveFeeder(feeder)
+                                    Task { await store.refreshAll() }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                            .foregroundColor(isSelected ? p.accent : p.inkSoft)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(feeder.displayName)
+                                                .font(.system(size: 14, weight: .bold))
+                                                .foregroundColor(p.ink)
+                                            Text("\(feeder.deviceId) • \(feeder.hubURL)")
+                                                .font(.system(size: 11.5))
+                                                .foregroundColor(p.inkSoft)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                    }
+                                }
+
+                                if networkGuard.pairedFeeders.count > 1 {
+                                    Button {
+                                        networkGuard.removePairedFeeder(feeder)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 13))
+                                            .foregroundColor(p.accent)
+                                    }
+                                }
+                            }
+                            .padding(11)
+                            .background(isSelected ? p.accent.opacity(0.10) : p.surfaceAlt)
+                            .overlay(RoundedRectangle(cornerRadius: 11).stroke(isSelected ? p.accent : p.border, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 11))
+                        }
+                    }
+
+                    // Local Bonjour Hub Scan Row
+                    HStack(spacing: 8) {
+                        Button {
+                            store.isWiFiSetupOpen = true
+                        } label: {
+                            Label("Pair Feeder (BLE / Wi-Fi)", systemImage: "antenna.radiowaves.left.and.right")
+                                .font(.system(size: 13, weight: .bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(p.accent)
+                                .foregroundColor(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 11))
+                        }
+
+                        Button {
+                            networkGuard.startLocalDiscovery()
+                            showManualPairAlert = true
+                        } label: {
+                            Label("Add Local", systemImage: "plus")
+                                .font(.system(size: 13, weight: .bold))
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 10)
+                                .background(p.surfaceAlt)
+                                .foregroundColor(p.ink)
+                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(p.border, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 11))
+                        }
+                    }
+                }
+                .padding(16)
+                .background(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(p.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .shadow(color: p.shadowColor, radius: 10, x: 0, y: 4)
+
+                // 2. Feeder Telemetry & Remote Controls Panel
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Feeder Telemetry & Controls")
+                        .font(SanctuaryFont.serif(19, weight: .bold))
+                        .foregroundColor(p.ink)
+                    Text("Live status from your paired XIAO ESP32-S3 Sense on this network.")
+                        .font(.system(size: 13))
+                        .foregroundColor(p.inkSoft)
+
+                    telemetryRow("Active Device", networkGuard.activeDeviceId, palette: p)
+                    telemetryRow("Connection", st.online ? "Online (Local Wi-Fi)" : (store.hubConnected ? "Deep Sleep / Bench" : "Hub Unreachable"), palette: p)
+                    telemetryRow("Battery", st.batteryMv > 0 ? "\(st.batteryPct)% (\(st.batteryMv) mV)" : "USB-C / Waiting", palette: p)
+                    telemetryRow("Wi-Fi Signal", st.rssi != 0 ? "\(st.rssi) dBm" : "Direct / Standby", palette: p)
+                    telemetryRow("Firmware", "v\(st.fwVersion)", palette: p)
+                    telemetryRow("Seed Tray", st.seedLow ? "Low — Refill Soon" : "OK", palette: p)
+                    telemetryRow("Active AI Gate", "≥ \(confPct)%", palette: p)
+                    telemetryRow("Frames Filtered", "\(st.rejectedCount)", palette: p)
+                    telemetryRow("Last Contact", st.lastSeen > 0 ? Date(timeIntervalSince1970: st.lastSeen).formatted(date: .abbreviated, time: .shortened) : "Never", palette: p)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            Task { await store.queueRemoteSnapshot() }
+                        } label: {
+                            Label(st.snapshotRequested ? "Snapshot Queued" : "Queue Wi-Fi Snapshot", systemImage: "camera.metering.center.weighted")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(networkGuard.canRemoteControlActiveFeeder ? p.accent : p.surfaceAlt)
+                                .foregroundColor(networkGuard.canRemoteControlActiveFeeder ? .white : p.inkSoft)
+                                .clipShape(RoundedRectangle(cornerRadius: 11))
+                        }
+                        .disabled(!networkGuard.canRemoteControlActiveFeeder)
+
+                        if flags.phoneCameraCapture {
+                            Button {
+                                store.isPhoneCameraOpen = true
+                            } label: {
+                                Label("Phone Cam", systemImage: "camera.fill")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 11)
+                                    .background(p.surfaceAlt)
+                                    .foregroundColor(p.ink)
+                                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(p.border, lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: 11))
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
+
+                    if !networkGuard.canRemoteControlActiveFeeder {
+                        Text("🔒 Remote camera controls are disabled while away from your home Wi-Fi so only local-network devices can be operated.")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(p.inkSoft)
+                    }
+                }
+                .padding(16)
+                .background(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(p.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .shadow(color: p.shadowColor, radius: 10, x: 0, y: 4)
+
+                // 3. AI Filter, Day/Night Cycle & App Preferences Panel
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("AI Filter & App Preferences")
+                        .font(SanctuaryFont.serif(19, weight: .bold))
+                        .foregroundColor(p.ink)
+                    Text("Tune your accuracy threshold, automatic Day/Night cycle, and sample showcase.")
+                        .font(.system(size: 13))
+                        .foregroundColor(p.inkSoft)
+
+                    // Confidence Threshold Slider
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Minimum Bird Match Threshold")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundColor(p.inkSoft)
+                            Spacer()
+                            Text("\(confPct)%")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(p.ink)
+                        }
+                        Slider(value: $store.minConfidencePct, in: 50...98, step: 1)
+                            .tint(p.accent)
+                    }
+
+                    // Appearance Schedule (Day/Night Cycle!)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Day & Night Cycle Schedule")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(p.inkSoft)
+
+                        Picker("Appearance Schedule", selection: $theme.schedule) {
+                            ForEach(AppearanceSchedule.allCases) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(p.bg)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.border, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+
+                    // Country & State Geofence
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Country (ISO3)")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(p.inkSoft)
+                            TextField("USA", text: $store.countryIso3)
+                                .textInputAutocapitalization(.characters)
+                                .padding(10)
+                                .background(p.bg)
+                                .foregroundColor(p.ink)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.border, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("State / Region")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(p.inkSoft)
+                            TextField("NC", text: $store.admin1Region)
+                                .textInputAutocapitalization(.characters)
+                                .padding(10)
+                                .background(p.bg)
+                                .foregroundColor(p.ink)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.border, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+
+                    // Hardware Cooldown
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Hardware Perch Cooldown (seconds)")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(p.inkSoft)
+                        TextField("30", text: $cooldownText)
+                            .keyboardType(.numberPad)
+                            .padding(10)
+                            .background(p.bg)
+                            .foregroundColor(p.ink)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.border, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .onChange(of: cooldownText) { _, val in
+                                if let parsed = Int(val) {
+                                    store.cooldownSec = max(10, min(600, parsed))
+                                }
+                            }
+                    }
+
+                    Button {
+                        Task { await store.saveFeederSettings() }
+                    } label: {
+                        Text("Save AI & Feeder Settings")
+                            .font(.system(size: 14, weight: .bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(p.accent)
+                            .foregroundColor(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 11))
+                    }
+
+                    // Sample Showcase Toggle
+                    Toggle(isOn: Binding(
+                        get: { store.showcaseActive },
+                        set: { store.setShowcaseEnabled($0) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Sample Birds Showcase")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(p.ink)
+                            Text("Auto-hides once a real photo or bird song is saved")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(p.inkSoft)
+                        }
+                    }
+                    .tint(p.accent)
+                    .padding(12)
+                    .background(p.surfaceAlt)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                    // Replay Guided Tour & Open 3D Model
+                    VStack(spacing: 8) {
+                        Button {
+                            store.replayTour()
+                        } label: {
+                            Text("✨ Replay Spotlight Guided Tour")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(p.surfaceAlt)
+                                .foregroundColor(p.ink)
+                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(p.border, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 11))
+                        }
+
+                        Button {
+                            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+                                store.is3DShowcaseOpen = true
+                            }
+                        } label: {
+                            Text("🐦 Open Interactive 3D Birdhouse & Bird Model")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(p.brand)
+                                .foregroundColor(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 11))
+                        }
+                    }
+                }
+                .padding(16)
+                .background(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(p.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .shadow(color: p.shadowColor, radius: 10, x: 0, y: 4)
+                .tourTarget(.settingsPanel)
+
+                // 4. Separate Dev-Only Bench & Feature Flags Section (Strictly excluded in Production builds!)
+                if flags.isDebugAppBuild {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("Dev Bench & Feature Flags")
+                                .font(SanctuaryFont.serif(18, weight: .bold))
+                                .foregroundColor(p.ink)
+                            Spacer()
+                            Text("DEV ONLY")
+                                .font(.system(size: 10, weight: .heavy))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color(hex: 0x7C3AED))
+                                .foregroundColor(.white)
+                                .clipShape(Capsule())
+                        }
+                        Text("Separate development tools & Prod/App flag controls. USB Bench Snap is strictly disabled in Release/Prod builds.")
+                            .font(.system(size: 12))
+                            .foregroundColor(p.inkSoft)
+
+                        if flags.usbSnapBench {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("🔌 ESP32-S3 Direct USB-C Snap (iPhone-Safe)")
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundColor(p.ink)
+                                Text(store.devUSBStatusText)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(p.inkSoft)
+
+                                HStack(spacing: 8) {
+                                    Button {
+                                        Task { await store.triggerUSBSnap() }
+                                    } label: {
+                                        Label("Dev USB Snap", systemImage: "cable.connector")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 10)
+                                            .background(p.accent)
+                                            .foregroundColor(.white)
+                                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    }
+                                    .disabled(!networkGuard.canRemoteControlActiveFeeder)
+
+                                    Button("Check USB") {
+                                        Task { await store.refreshDevUSBPorts() }
+                                    }
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .background(p.surfaceAlt)
+                                    .foregroundColor(p.ink)
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.border, lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+                            }
+                            .padding(12)
+                            .background(p.surfaceAlt)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(p.accent.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        }
+
+                        // Live Dev Feature Flag Toggles
+                        Group {
+                            devFlagToggle("USB Bench Snap (Dev Only)", key: "usb_snap_bench", value: flags.usbSnapBench, palette: p)
+                            devFlagToggle("Phone Camera Capture (Prod + App)", key: "phone_camera_capture", value: flags.phoneCameraCapture, palette: p)
+                            devFlagToggle("Bird Song Catcher (Prod + App)", key: "bird_song_catcher", value: flags.birdSongCatcher, palette: p)
+                            devFlagToggle("Account & Google SSO (Prod + App)", key: "google_sso_auth", value: flags.googleSSOAuth, palette: p)
+                            devFlagToggle("3D Birdhouse & Bird Model (Prod + App)", key: "showcase_3d_model", value: flags.showcase3DModel, palette: p)
+                        }
+                    }
+                    .padding(16)
+                    .background(p.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(hex: 0x7C3AED).opacity(0.45), lineWidth: 1.2))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .task {
+                        await store.refreshDevUSBPorts()
+                    }
+                }
+            }
+            .padding(14)
+        }
+        .scrollDisabled(store.tourOpen)
+        .onAppear {
+            cooldownText = "\(store.cooldownSec)"
+        }
+        .sheet(isPresented: $showManualPairAlert) {
+            manualLocalPairSheet(palette: p)
+        }
+    }
+
+    private func devFlagToggle(_ label: String, key: String, value: Bool, palette p: SanctuaryPalette) -> some View {
+        Toggle(isOn: Binding(
+            get: { value },
+            set: { flags.setDevOverride(key, enabled: $0) }
+        )) {
+            Text(label)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(p.ink)
+        }
+        .tint(Color(hex: 0x7C3AED))
+    }
+
+    private func telemetryRow(_ key: String, _ value: String, palette p: SanctuaryPalette) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(key)
+                    .font(.system(size: 13.5))
+                    .foregroundColor(p.inkSoft)
+                Spacer()
+                Text(value)
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundColor(p.ink)
+            }
+            .padding(.vertical, 8)
+            Divider().overlay(p.border)
+        }
+    }
+
+    private func manualLocalPairSheet(palette p: SanctuaryPalette) -> some View {
+        NavigationStack {
+            Form {
+                Section("Discovered on This Local Wi-Fi") {
+                    ForEach(networkGuard.discoveredHubs) { hub in
+                        Button {
+                            newHubURL = hub.baseURL
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(hub.name).foregroundColor(p.ink)
+                                    Text(hub.baseURL).font(.caption).foregroundColor(p.inkSoft)
+                                }
+                                Spacer()
+                                if newHubURL == hub.baseURL {
+                                    Image(systemName: "checkmark").foregroundColor(p.accent)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("Authorize Specific Local Feeder") {
+                    TextField("Friendly Name (e.g. Deck Feeder)", text: $newDisplayName)
+                    TextField("Feeder Device ID (e.g. feeder-01)", text: $newDeviceId)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("Local Hub URL (avianlens.local or 192.168.x.x)", text: $newHubURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    SecureField("Hub API Key", text: $newApiKey)
+                }
+
+                if let err = manualPairError {
+                    Section {
+                        Text(err)
+                            .foregroundColor(.red)
+                            .font(.footnote)
+                    }
+                }
+
+                Section {
+                    Text("Only private local-network URLs (.local, 192.168.x.x, 10.x.x.x, 172.16–31.x.x) are allowed. External/WAN addresses are blocked automatically.")
+                        .font(.footnote)
+                        .foregroundColor(p.inkSoft)
+                }
+            }
+            .navigationTitle("Add Local Feeder")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { showManualPairAlert = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Authorize") {
+                        do {
+                            try networkGuard.pairFeeder(
+                                deviceId: newDeviceId,
+                                displayName: newDisplayName,
+                                hubURL: newHubURL,
+                                apiKey: newApiKey
+                            )
+                            manualPairError = nil
+                            showManualPairAlert = false
+                            Task { await store.refreshAll() }
+                        } catch {
+                            manualPairError = error.localizedDescription
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

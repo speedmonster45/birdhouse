@@ -20,6 +20,18 @@ services:
         value: "0.85"
       - key: AB_ENABLED
         value: "true"
+      - key: FLAG_USB_SNAP_BENCH
+        value: "false"
+      - key: FLAG_PHONE_CAMERA_CAPTURE
+        value: "true"
+      - key: FLAG_BIRD_SONG_CATCHER
+        value: "true"
+      - key: FLAG_GOOGLE_SSO_AUTH
+        value: "true"
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
       - key: FEEDER_API_KEY
         generateValue: true
 
@@ -40,5 +52,17 @@ services:
         value: "0.85"
       - key: AB_ENABLED
         value: "true"
+      - key: FLAG_USB_SNAP_BENCH
+        value: "true"
+      - key: FLAG_PHONE_CAMERA_CAPTURE
+        value: "true"
+      - key: FLAG_BIRD_SONG_CATCHER
+        value: "true"
+      - key: FLAG_GOOGLE_SSO_AUTH
+        value: "true"
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
       - key: FEEDER_API_KEY
         value: dev-feeder-key
