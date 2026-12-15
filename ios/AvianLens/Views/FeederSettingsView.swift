@@ -640,15 +640,15 @@ struct FeederSettingsView: View {
                     .shadow(color: p.shadowColor, radius: 10, x: 0, y: 4)
                 }
 
-                // 4. Separate Dev-Only Bench & Feature Flags Section (Strictly excluded in Production builds!)
-                if flags.isDebugAppBuild {
+                // 4. Separate Dev / TestFlight Beta Bench & Feature Flags Section (Strictly excluded in App Store Production!)
+                if flags.isDevOrBetaBuild {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            Text("Dev Bench & Feature Flags")
+                            Text(flags.isTestFlightBuild && !flags.isDebugAppBuild ? "Beta Lab & Feature Flags" : "Dev Bench & Feature Flags")
                                 .font(SanctuaryFont.serif(18, weight: .bold))
                                 .foregroundColor(p.ink)
                             Spacer()
-                            Text("DEV ONLY")
+                            Text(flags.isTestFlightBuild && !flags.isDebugAppBuild ? "TESTFLIGHT" : "DEV ONLY")
                                 .font(.system(size: 10, weight: .heavy))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
@@ -713,7 +713,9 @@ struct FeederSettingsView: View {
                             devFlagToggle("3D CAD Blueprint Drawing Mode", key: "dev_cad_blueprint", value: flags.devCadBlueprint, palette: p)
                             devFlagToggle("Seasonal & NC/MN Biome Themes", key: "dev_biome_themes", value: flags.devBiomeThemes, palette: p)
                             devFlagToggle("Apple Watch Upgradeable Styles", key: "dev_watch_styles", value: flags.devWatchStyles, palette: p)
-                            devFlagToggle("USB Bench Snap (Dev Only)", key: "usb_snap_bench", value: flags.usbSnapBench, palette: p)
+                            if flags.isDebugAppBuild {
+                                devFlagToggle("USB Bench Snap (Dev Only)", key: "usb_snap_bench", value: flags.usbSnapBench, palette: p)
+                            }
                             devFlagToggle("Phone Camera Capture (Prod + App)", key: "phone_camera_capture", value: flags.phoneCameraCapture, palette: p)
                             devFlagToggle("Bird Song Catcher (Prod + App)", key: "bird_song_catcher", value: flags.birdSongCatcher, palette: p)
                             devFlagToggle("Account & Google SSO (Prod + App)", key: "google_sso_auth", value: flags.googleSSOAuth, palette: p)
