@@ -55,6 +55,20 @@ struct TopBarView: View {
                 Spacer(minLength: 2)
 
                 HStack(spacing: 6) {
+                    // 1-Tap Dedicated A/B Testing & Feature Flags Switchboard (Dev / TestFlight Beta only!)
+                    if flags.isDevOrBetaBuild {
+                        Button {
+                            store.isABLabOpen = true
+                        } label: {
+                            Text("🧪")
+                                .font(.system(size: 14))
+                                .frame(width: 34, height: 34)
+                                .background(Color(hex: 0x7C3AED).opacity(0.85))
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .accessibilityLabel("Open A/B Testing & Feature Flags Switchboard")
+                    }
+
                     // Phone Camera Bird Photo Capture Button
                     if flags.phoneCameraCapture {
                         Button {

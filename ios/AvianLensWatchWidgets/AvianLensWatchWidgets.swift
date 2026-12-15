@@ -24,7 +24,7 @@ struct WatchComplicationProvider: TimelineProvider {
     }
 
     private func loadCached() -> WatchSyncSnapshot {
-        if let data = UserDefaults.standard.data(forKey: Self.cacheKey),
+        if let data = WatchSharedStorage.defaults.data(forKey: WatchSharedStorage.snapshotKey),
            let decoded = try? JSONDecoder().decode(WatchSyncSnapshot.self, from: data) {
             return decoded
         }

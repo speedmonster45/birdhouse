@@ -20,6 +20,7 @@ final class AvianLensStore: ObservableObject {
     @Published var isWiFiSetupOpen: Bool = false
     @Published var isPhoneCameraOpen: Bool = false
     @Published var isAccountSheetOpen: Bool = false
+    @Published var isABLabOpen: Bool = false
     @Published var devUSBStatusText: String = "Check Dev Hub to detect ESP32-S3 over USB-C (even while iPhone is connected)."
 
     // Spotlight Guided Tour

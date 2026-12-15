@@ -132,6 +132,9 @@ struct RootTabView: View {
         .sheet(isPresented: $store.isAccountSheetOpen) {
             AccountSheet()
         }
+        .sheet(isPresented: $store.isABLabOpen) {
+            DevABLabView()
+        }
         .alert(store.alertTitle ?? "AvianLens S3", isPresented: Binding(
             get: { store.alertMessage != nil },
             set: { if !$0 { store.alertMessage = nil; store.alertTitle = nil } }

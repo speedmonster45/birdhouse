@@ -640,15 +640,20 @@ struct FeederSettingsView: View {
                     .shadow(color: p.shadowColor, radius: 10, x: 0, y: 4)
                 }
 
-                // 4. Separate Dev / TestFlight Beta Bench & Feature Flags Section (Strictly excluded in App Store Production!)
+                // 4. Compact Launcher for Dedicated A/B Testing & Feature Flags Switchboard (Dev & TestFlight Beta only)
                 if flags.isDevOrBetaBuild {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text(flags.isTestFlightBuild && !flags.isDebugAppBuild ? "Beta Lab & Feature Flags" : "Dev Bench & Feature Flags")
-                                .font(SanctuaryFont.serif(18, weight: .bold))
-                                .foregroundColor(p.ink)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("A/B Testing & Feature Flags")
+                                    .font(SanctuaryFont.serif(18, weight: .bold))
+                                    .foregroundColor(p.ink)
+                                Text("Flip A/B variants, toggle Dev/Beta flags, and inspect live metrics in a dedicated view (also 1 tap from 🧪 in the top bar).")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(p.inkSoft)
+                            }
                             Spacer()
-                            Text(flags.isTestFlightBuild && !flags.isDebugAppBuild ? "TESTFLIGHT" : "DEV ONLY")
+                            Text(flags.isTestFlightBuild && !flags.isDebugAppBuild ? "TESTFLIGHT" : "DEV")
                                 .font(.system(size: 10, weight: .heavy))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
@@ -656,118 +661,23 @@ struct FeederSettingsView: View {
                                 .foregroundColor(.white)
                                 .clipShape(Capsule())
                         }
-                        Text("Separate development tools & Prod/App flag controls. USB Bench Snap is strictly disabled in Release/Prod builds.")
-                            .font(.system(size: 12))
-                            .foregroundColor(p.inkSoft)
 
-                        if flags.usbSnapBench {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("🔌 ESP32-S3 Direct USB-C Snap (iPhone-Safe)")
-                                    .font(.system(size: 13.5, weight: .bold))
-                                    .foregroundColor(p.ink)
-                                Text(store.devUSBStatusText)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(p.inkSoft)
-
-                                HStack(spacing: 8) {
-                                    Button {
-                                        Task { await store.triggerUSBSnap() }
-                                    } label: {
-                                        Label("Dev USB Snap", systemImage: "cable.connector")
-                                            .font(.system(size: 13, weight: .bold))
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 10)
-                                            .background(p.accent)
-                                            .foregroundColor(.white)
-                                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                                    }
-                                    .disabled(!networkGuard.canRemoteControlActiveFeeder)
-
-                                    Button("Check USB") {
-                                        Task { await store.refreshDevUSBPorts() }
-                                    }
-                                    .font(.system(size: 12.5, weight: .bold))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 10)
-                                    .background(p.surfaceAlt)
-                                    .foregroundColor(p.ink)
-                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.border, lineWidth: 1))
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                                }
-                            }
-                            .padding(12)
-                            .background(p.surfaceAlt)
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(p.accent.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                        }
-
-                        // Live Dev Feature Flag Toggles (OFF in Prod, ON in Dev)
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("EXPERIMENTAL DEV FLAGS (OFF IN PROD)")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundColor(p.inkSoft)
-
-                            devFlagToggle("Prime Birding Activity Forecast", key: "dev_activity_forecast", value: flags.devActivityForecast, palette: p)
-                            devFlagToggle("Species Rarity & Discovery XP Badges", key: "dev_rarity_badges", value: flags.devRarityBadges, palette: p)
-                            devFlagToggle("Look-Alike Species Compare Helper", key: "dev_species_compare", value: flags.devSpeciesCompare, palette: p)
-                            devFlagToggle("3D CAD Blueprint Drawing Mode", key: "dev_cad_blueprint", value: flags.devCadBlueprint, palette: p)
-                            devFlagToggle("Seasonal & NC/MN Biome Themes", key: "dev_biome_themes", value: flags.devBiomeThemes, palette: p)
-                            devFlagToggle("Apple Watch Upgradeable Styles", key: "dev_watch_styles", value: flags.devWatchStyles, palette: p)
-                            devFlagToggle("Regional Bird Schedules & 3% Alerts", key: "dev_bird_schedules", value: flags.devBirdSchedules, palette: p)
-                            if flags.isDebugAppBuild {
-                                devFlagToggle("USB Bench Snap (Dev Only)", key: "usb_snap_bench", value: flags.usbSnapBench, palette: p)
-                            }
-                            devFlagToggle("Phone Camera Capture (Prod + App)", key: "phone_camera_capture", value: flags.phoneCameraCapture, palette: p)
-                            devFlagToggle("Bird Song Catcher (Prod + App)", key: "bird_song_catcher", value: flags.birdSongCatcher, palette: p)
-                            devFlagToggle("Account & Google SSO (Prod + App)", key: "google_sso_auth", value: flags.googleSSOAuth, palette: p)
-                            devFlagToggle("3D Birdhouse & Bird Model (Prod + App)", key: "showcase_3d_model", value: flags.showcase3DModel, palette: p)
-                        }
-
-                        Divider().overlay(p.border)
-
-                        // Interactive A/B Experiment Variant Switcher
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("A/B EXPERIMENT VARIANTS (LIVE SWITCH)")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundColor(p.inkSoft)
-
-                            abVariantRow("Forecast Style", key: "forecast_card_style", descA: "Dawn/Dusk Banner", descB: "6-Hr Strip + Seed ETA", palette: p)
-                            abVariantRow("Rarity Badge", key: "rarity_badge_style", descA: "Subtle Rarity Pill", descB: "Gold XP + Points", palette: p)
-                            abVariantRow("Species Compare", key: "compare_layout", descA: "Look-Alike Hint", descB: "Field-Mark Checklist", palette: p)
-                            abVariantRow("3D CAD Default", key: "cad_default_view", descA: "Printed Studio", descB: "CAD Blueprint", palette: p)
-                            abVariantRow("Biome Theme Bar", key: "biome_theme_badge", descA: "Compact Pill", descB: "Location Ribbon", palette: p)
-                            abVariantRow("Watch Default Style", key: "watch_default_style", descA: "Field Compass", descB: "Trail Instrument", palette: p)
-                            abVariantRow("Bird Schedule Card", key: "schedule_card_style", descA: "Active Carousel", descB: "Inline 3% Alerts", palette: p)
-                            abVariantRow("Confidence Pill", key: "confidence_display", descA: "Numeric % Pill", descB: "Verified High Tier", palette: p)
-                            abVariantRow("Feed Layout", key: "feed_layout", descA: "Editorial Grid", descB: "Wide Showcase", palette: p)
-
-                            Button {
-                                showABMetricsSheet = true
-                                loadingABSummary = true
-                                Task {
-                                    abSummary = await flags.fetchExperimentsSummary(baseURL: auth.accountServerURL)
-                                    loadingABSummary = false
-                                }
-                            } label: {
-                                Label("View Live A/B Conversion Metrics", systemImage: "chart.bar.xaxis")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .background(Color(hex: 0x7C3AED).opacity(0.14))
-                                    .foregroundColor(Color(hex: 0x7C3AED))
-                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0x7C3AED).opacity(0.45), lineWidth: 1))
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                            }
-                            .padding(.top, 4)
+                        Button {
+                            store.isABLabOpen = true
+                        } label: {
+                            Label("Open A/B Switchboard & Flags", systemImage: "slider.horizontal.3")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(Color(hex: 0x7C3AED))
+                                .foregroundColor(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 11))
                         }
                     }
                     .padding(16)
                     .background(p.surface)
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(hex: 0x7C3AED).opacity(0.45), lineWidth: 1.2))
                     .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .task {
-                        await store.refreshDevUSBPorts()
-                    }
                 }
             }
             .padding(14)

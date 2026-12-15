@@ -72,6 +72,10 @@ struct AvianLensApp: App {
                     let autoStart = (note.userInfo?["autostart"] as? Bool) ?? true
                     openInstantAudioScanner(autoStart: autoStart)
                 }
+                .onChange(of: store.localFieldSightings.count) { _, _ in pushWatchSnapshot() }
+                .onChange(of: store.remoteSightings.count) { _, _ in pushWatchSnapshot() }
+                .onChange(of: store.cloudSyncedSightings.count) { _, _ in pushWatchSnapshot() }
+                .onChange(of: store.showcaseActive) { _, _ in pushWatchSnapshot() }
                 .onChange(of: flags.devBiomeThemes) { _, enabled in
                     theme.biomeThemesFeatureEnabled = enabled
                     if enabled && theme.selectedBiome == .auto {
@@ -153,9 +157,11 @@ struct AvianLensApp: App {
     }
 
     private func pushWatchSnapshot() {
-        let sightings = store.effectiveSightings
-        let lifeCount = store.effectiveLifeList.count
-        let recent = sightings.prefix(8).map { s in
+        // Count REAL (non-sample) sightings for the Watch Life List complication so it never shows
+        // sample showcase birds as real discoveries!
+        let realSightings = store.effectiveSightings.filter { !$0.isSample }
+        let realSpecies = Set(realSightings.filter(\.isBird).map(\.displaySpecies))
+        let recent = realSightings.prefix(8).map { s in
             WatchSightingItem(
                 id: s.id,
                 species: s.displaySpecies,
@@ -166,9 +172,9 @@ struct AvianLensApp: App {
             )
         }
         let snap = WatchSyncSnapshot(
-            speciesCount: lifeCount,
-            verifiedVisits: sightings.count,
-            lastSpecies: sightings.first?.displaySpecies ?? "Northern Cardinal",
+            speciesCount: realSpecies.count,
+            verifiedVisits: realSightings.count,
+            lastSpecies: realSightings.first?.displaySpecies ?? "Ready to Spot",
             lastUpdated: Date().timeIntervalSince1970,
             activeBiomeRaw: theme.effectiveBiome.rawValue,
             activeSeasonRaw: theme.effectiveSeason.rawValue,

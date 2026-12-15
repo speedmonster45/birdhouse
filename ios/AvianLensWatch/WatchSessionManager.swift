@@ -26,7 +26,7 @@ final class WatchSessionManager: NSObject, ObservableObject {
     private var startDate: Date?
 
     private override init() {
-        if let data = UserDefaults.standard.data(forKey: Self.cacheKey),
+        if let data = WatchSharedStorage.defaults.data(forKey: WatchSharedStorage.snapshotKey),
            let decoded = try? JSONDecoder().decode(WatchSyncSnapshot.self, from: data) {
             self.snapshot = decoded
         } else {
@@ -190,7 +190,7 @@ final class WatchSessionManager: NSObject, ObservableObject {
 
     private func persistSnapshot() {
         if let data = try? JSONEncoder().encode(snapshot) {
-            UserDefaults.standard.set(data, forKey: Self.cacheKey)
+            WatchSharedStorage.defaults.set(data, forKey: WatchSharedStorage.snapshotKey)
         }
         WidgetCenter.shared.reloadAllTimelines()
     }

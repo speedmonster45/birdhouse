@@ -518,6 +518,15 @@ public struct WatchSightingItem: Identifiable, Codable, Hashable {
     }
 }
 
+public enum WatchSharedStorage {
+    public static let appGroupId = "group.com.nathangillespie.avianlens.s3"
+    public static let snapshotKey = "avianlens_watch_snapshot_v2"
+
+    public static var defaults: UserDefaults {
+        UserDefaults(suiteName: appGroupId) ?? .standard
+    }
+}
+
 public struct WatchSyncSnapshot: Codable, Equatable {
     public var speciesCount: Int
     public var verifiedVisits: Int
@@ -531,20 +540,16 @@ public struct WatchSyncSnapshot: Codable, Equatable {
     public var recentSightings: [WatchSightingItem]
 
     public init(
-        speciesCount: Int = 3,
-        verifiedVisits: Int = 3,
-        lastSpecies: String = "Northern Cardinal",
+        speciesCount: Int = 0,
+        verifiedVisits: Int = 0,
+        lastSpecies: String = "Ready to Spot",
         lastUpdated: TimeInterval = Date().timeIntervalSince1970,
         activeBiomeRaw: String = SanctuaryBiome.ncBlueRidge.rawValue,
         activeSeasonRaw: String = SanctuarySeason.currentCalendarSeason().rawValue,
         isNight: Bool = false,
         watchStyleRaw: String = WatchStylePack.fieldCompass.rawValue,
         locationLabel: String = "Backyard Sanctuary",
-        recentSightings: [WatchSightingItem] = [
-            WatchSightingItem(id: "sample-cardinal", species: "Northern Cardinal", confidencePct: 94, timestamp: Date().timeIntervalSince1970 - 1800, isAudio: false, favorite: true),
-            WatchSightingItem(id: "sample-chickadee", species: "Black-capped Chickadee", confidencePct: 91, timestamp: Date().timeIntervalSince1970 - 5400, isAudio: false, favorite: false),
-            WatchSightingItem(id: "sample-goldfinch", species: "American Goldfinch", confidencePct: 89, timestamp: Date().timeIntervalSince1970 - 11000, isAudio: false, favorite: true)
-        ]
+        recentSightings: [WatchSightingItem] = []
     ) {
         self.speciesCount = speciesCount
         self.verifiedVisits = verifiedVisits
