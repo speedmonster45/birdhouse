@@ -6,6 +6,7 @@ struct FeederSettingsView: View {
     @EnvironmentObject var flags: FeatureFlagStore
     @EnvironmentObject var auth: AuthManager
     @EnvironmentObject var pushManager: PushNotificationManager
+    @EnvironmentObject var watchBridge: PhoneWatchBridge
     @EnvironmentObject var store: AvianLensStore
 
     @State private var cooldownText: String = "30"
@@ -527,6 +528,117 @@ struct FeederSettingsView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16))
                 .shadow(color: p.shadowColor, radius: 10, x: 0, y: 4)
 
+                // 3.6. Seasonal & NC/MN/Biome Themes + Apple Watch Companion Panel (Dev-Gated!)
+                if flags.devBiomeThemes || flags.devWatchStyles {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Seasonal & Location Biome Themes")
+                                    .font(SanctuaryFont.serif(19, weight: .bold))
+                                    .foregroundColor(p.ink)
+                                Text("NC & MN centric biomes + National Parks, ≤10 mi Ocean/Superior, Swamps/Sax-Zim Bog & AZ Desert.")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(p.inkSoft)
+                            }
+                            Spacer()
+                            Text(theme.effectiveBiome.emoji)
+                                .font(.system(size: 24))
+                        }
+
+                        if flags.devBiomeThemes {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Location Biome")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(p.inkSoft)
+                                Picker("Location Biome", selection: $theme.selectedBiome) {
+                                    ForEach(SanctuaryBiome.allCases) { b in
+                                        Text("\(b.emoji) \(b.displayName)").tag(b)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(p.bg)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.border, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Season Palette")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(p.inkSoft)
+                                Picker("Season Palette", selection: $theme.selectedSeason) {
+                                    ForEach(SanctuarySeason.allCases) { s in
+                                        Text("\(s.emoji) \(s.label)").tag(s)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(p.bg)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.border, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+
+                            HStack(spacing: 8) {
+                                Button {
+                                    theme.selectedBiome = .auto
+                                    theme.requestLocationBiomeRefresh()
+                                    store.showToast("Checking GPS biome (NC/MN/10-mi Coast/Park)...")
+                                } label: {
+                                    Label("Detect My Biome", systemImage: "location.fill")
+                                        .font(.system(size: 12.5, weight: .bold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 9)
+                                        .background(p.sageBg)
+                                        .foregroundColor(p.sageInk)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+
+                                Text("Now: \(theme.detectedLocationLabel)")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(p.inkSoft)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        if flags.devWatchStyles {
+                            Divider().overlay(p.border)
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Apple Watch Companion Style")
+                                        .font(.system(size: 15, weight: .bold))
+                                        .foregroundColor(p.ink)
+                                    Text(watchBridge.isPaired
+                                         ? (watchBridge.isReachable ? "⌚️ Apple Watch Connected & Live" : "⌚️ Apple Watch Paired (Background Sync)")
+                                         : "⌚️ Syncs with AvianLens Watch App & Complications")
+                                        .font(.system(size: 11.5))
+                                        .foregroundColor(p.inkSoft)
+                                }
+                                Spacer()
+                            }
+
+                            Picker("Watch Style", selection: $theme.watchStyle) {
+                                ForEach(WatchStylePack.allCases) { st in
+                                    Text(st.title).tag(st)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                        }
+
+                        Text("💡 Control Center Shortcut: Swipe down to Control Center → Tap '+' → Add 'Catch Bird Song' for instant 1-tap scanning.")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(p.inkSoft)
+                    }
+                    .padding(16)
+                    .background(p.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(p.border, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .shadow(color: p.shadowColor, radius: 10, x: 0, y: 4)
+                }
+
                 // 4. Separate Dev-Only Bench & Feature Flags Section (Strictly excluded in Production builds!)
                 if flags.isDebugAppBuild {
                     VStack(alignment: .leading, spacing: 12) {
@@ -598,6 +710,8 @@ struct FeederSettingsView: View {
                             devFlagToggle("Species Rarity & Discovery XP Badges", key: "dev_rarity_badges", value: flags.devRarityBadges, palette: p)
                             devFlagToggle("Look-Alike Species Compare Helper", key: "dev_species_compare", value: flags.devSpeciesCompare, palette: p)
                             devFlagToggle("3D CAD Blueprint Drawing Mode", key: "dev_cad_blueprint", value: flags.devCadBlueprint, palette: p)
+                            devFlagToggle("Seasonal & NC/MN Biome Themes", key: "dev_biome_themes", value: flags.devBiomeThemes, palette: p)
+                            devFlagToggle("Apple Watch Upgradeable Styles", key: "dev_watch_styles", value: flags.devWatchStyles, palette: p)
                             devFlagToggle("USB Bench Snap (Dev Only)", key: "usb_snap_bench", value: flags.usbSnapBench, palette: p)
                             devFlagToggle("Phone Camera Capture (Prod + App)", key: "phone_camera_capture", value: flags.phoneCameraCapture, palette: p)
                             devFlagToggle("Bird Song Catcher (Prod + App)", key: "bird_song_catcher", value: flags.birdSongCatcher, palette: p)
@@ -617,6 +731,8 @@ struct FeederSettingsView: View {
                             abVariantRow("Rarity Badge", key: "rarity_badge_style", descA: "Subtle Rarity Pill", descB: "Gold XP + Points", palette: p)
                             abVariantRow("Species Compare", key: "compare_layout", descA: "Look-Alike Hint", descB: "Field-Mark Checklist", palette: p)
                             abVariantRow("3D CAD Default", key: "cad_default_view", descA: "Printed Studio", descB: "CAD Blueprint", palette: p)
+                            abVariantRow("Biome Theme Bar", key: "biome_theme_badge", descA: "Compact Pill", descB: "Location Ribbon", palette: p)
+                            abVariantRow("Watch Default Style", key: "watch_default_style", descA: "Field Compass", descB: "Trail Instrument", palette: p)
                             abVariantRow("Confidence Pill", key: "confidence_display", descA: "Numeric % Pill", descB: "Verified High Tier", palette: p)
                             abVariantRow("Feed Layout", key: "feed_layout", descA: "Editorial Grid", descB: "Wide Showcase", palette: p)
 
@@ -723,6 +839,8 @@ struct FeederSettingsView: View {
             ("rarity_badge_style", "Species Rarity & XP"),
             ("compare_layout", "Look-Alike Compare"),
             ("cad_default_view", "3D CAD Default View"),
+            ("biome_theme_badge", "Biome Theme Header"),
+            ("watch_default_style", "Apple Watch Default Style"),
             ("confidence_display", "Confidence Badge"),
             ("feed_layout", "Feed Layout")
         ]

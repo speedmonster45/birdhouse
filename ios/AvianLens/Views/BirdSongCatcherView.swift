@@ -185,6 +185,16 @@ struct BirdSongCatcherView: View {
             NativeCameraPicker(image: $attachedPhoto)
                 .ignoresSafeArea()
         }
+        .onChange(of: audioService.latestRecording?.localFilename) { _, _ in
+            if audioService.latestRecording != nil {
+                populateFromLatestRecording()
+            }
+        }
+        .onAppear {
+            if audioService.latestRecording != nil && selectedSpecies.isEmpty {
+                populateFromLatestRecording()
+            }
+        }
     }
 
     private func populateFromLatestRecording() {

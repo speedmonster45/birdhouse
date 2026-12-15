@@ -30,7 +30,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSAppTransportSecurity</key>
@@ -52,7 +52,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>AvianLens S3 connects strictly to smart bird feeders and hubs on your current local Wi-Fi network, never remote cameras on other networks.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Optional location name tagging for bird songs and photos you record on the go.</string>
+	<string>Used to detect regional biomes (North Carolina, Minnesota, National Parks, Coast within 10 mi, Swamps, Desert) and tag bird catches.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>AvianLens S3 records wild bird songs while you are on the go so you can identify them and add them to your Life List.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

@@ -146,12 +146,15 @@ final class FeatureFlagStore: ObservableObject {
     @Published var lanOnlyFeederControl: Bool = true
     @Published var showcase3DModel: Bool = true
     @Published var sampleShowcaseMode: Bool = true
+    @Published var controlCenterScanner: Bool = true
 
     // Dev-Gated Experimental Feature Flags (OFF in Prod, ON in Dev/Debug)
     @Published var devActivityForecast: Bool = false
     @Published var devRarityBadges: Bool = false
     @Published var devSpeciesCompare: Bool = false
     @Published var devCadBlueprint: Bool = false
+    @Published var devBiomeThemes: Bool = false
+    @Published var devWatchStyles: Bool = false
 
     // A/B Testing State
     @Published var visitorId: String = ""
@@ -161,7 +164,9 @@ final class FeatureFlagStore: ObservableObject {
         "forecast_card_style": "A",
         "rarity_badge_style": "A",
         "compare_layout": "A",
-        "cad_default_view": "A"
+        "cad_default_view": "A",
+        "biome_theme_badge": "A",
+        "watch_default_style": "A"
     ]
     @Published var localEventCounts: [String: Int] = [:]
 
@@ -191,12 +196,16 @@ final class FeatureFlagStore: ObservableObject {
         self.devRarityBadges = devOverrides["dev_rarity_badges"] ?? true
         self.devSpeciesCompare = devOverrides["dev_species_compare"] ?? true
         self.devCadBlueprint = devOverrides["dev_cad_blueprint"] ?? true
+        self.devBiomeThemes = devOverrides["dev_biome_themes"] ?? true
+        self.devWatchStyles = devOverrides["dev_watch_styles"] ?? true
         #else
         self.usbSnapBench = false
         self.devActivityForecast = false
         self.devRarityBadges = false
         self.devSpeciesCompare = false
         self.devCadBlueprint = false
+        self.devBiomeThemes = false
+        self.devWatchStyles = false
         #endif
         applyOverridesIfDebug()
     }
@@ -230,6 +239,7 @@ final class FeatureFlagStore: ObservableObject {
             self.lanOnlyFeederControl = payload.flags["lan_only_feeder_control"] ?? true
             self.showcase3DModel = payload.flags["showcase_3d_model"] ?? true
             self.sampleShowcaseMode = payload.flags["sample_showcase_mode"] ?? true
+            self.controlCenterScanner = payload.flags["control_center_scanner"] ?? true
 
             #if DEBUG
             self.usbSnapBench = payload.flags["usb_snap_bench"] ?? true
@@ -237,12 +247,16 @@ final class FeatureFlagStore: ObservableObject {
             self.devRarityBadges = payload.flags["dev_rarity_badges"] ?? true
             self.devSpeciesCompare = payload.flags["dev_species_compare"] ?? true
             self.devCadBlueprint = payload.flags["dev_cad_blueprint"] ?? true
+            self.devBiomeThemes = payload.flags["dev_biome_themes"] ?? true
+            self.devWatchStyles = payload.flags["dev_watch_styles"] ?? true
             #else
             self.usbSnapBench = false
             self.devActivityForecast = false
             self.devRarityBadges = false
             self.devSpeciesCompare = false
             self.devCadBlueprint = false
+            self.devBiomeThemes = false
+            self.devWatchStyles = false
             #endif
             applyOverridesIfDebug()
         } catch {
@@ -322,6 +336,8 @@ final class FeatureFlagStore: ObservableObject {
         devRarityBadges = true
         devSpeciesCompare = true
         devCadBlueprint = true
+        devBiomeThemes = true
+        devWatchStyles = true
         phoneCameraCapture = true
         birdSongCatcher = true
         googleSSOAuth = true
@@ -337,6 +353,8 @@ final class FeatureFlagStore: ObservableObject {
             devRarityBadges = false
             devSpeciesCompare = false
             devCadBlueprint = false
+            devBiomeThemes = false
+            devWatchStyles = false
             return
         }
         if let v = devOverrides["usb_snap_bench"] { usbSnapBench = v }
@@ -344,6 +362,8 @@ final class FeatureFlagStore: ObservableObject {
         if let v = devOverrides["dev_rarity_badges"] { devRarityBadges = v }
         if let v = devOverrides["dev_species_compare"] { devSpeciesCompare = v }
         if let v = devOverrides["dev_cad_blueprint"] { devCadBlueprint = v }
+        if let v = devOverrides["dev_biome_themes"] { devBiomeThemes = v }
+        if let v = devOverrides["dev_watch_styles"] { devWatchStyles = v }
         if let v = devOverrides["phone_camera_capture"] { phoneCameraCapture = v }
         if let v = devOverrides["bird_song_catcher"] { birdSongCatcher = v }
         if let v = devOverrides["google_sso_auth"] { googleSSOAuth = v }

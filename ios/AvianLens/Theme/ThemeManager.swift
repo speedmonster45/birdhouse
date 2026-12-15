@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import CoreLocation
 
 enum AppearanceSchedule: String, CaseIterable, Identifiable, Codable {
     case auto = "auto"
@@ -36,52 +37,36 @@ struct SanctuaryPalette {
     let warnInk: Color
     let shadowColor: Color
 
-    /// Morning Meadow (Daytime: 7:00 AM – 6:59 PM) — exact match to styles.css :root
-    static let day = SanctuaryPalette(
-        isDark: false,
-        bg: Color(hex: 0xF6F4EE),
-        surface: Color(hex: 0xFFFFFF),
-        surfaceAlt: Color(hex: 0xEFECE3),
-        ink: Color(hex: 0x16302B),
-        inkSoft: Color(hex: 0x4F6660),
-        border: Color(hex: 0xE4DFD3),
-        brand: Color(hex: 0x1A433B),
-        brandDeep: Color(hex: 0x102A25),
-        accent: Color(hex: 0xD14D2F),
-        accentHover: Color(hex: 0xB83E22),
-        amber: Color(hex: 0xD98A1C),
-        sageBg: Color(hex: 0xE4F3EC),
-        sageInk: Color(hex: 0x166045),
-        warnBg: Color(hex: 0xFFF3DE),
-        warnInk: Color(hex: 0x8C5308),
-        shadowColor: Color(hex: 0x16302B).opacity(0.08)
-    )
+    init(tokens: ThemeColorTokens) {
+        self.isDark = tokens.isDark
+        self.bg = Color(hex: tokens.bg)
+        self.surface = Color(hex: tokens.surface)
+        self.surfaceAlt = Color(hex: tokens.surfaceAlt)
+        self.ink = Color(hex: tokens.ink)
+        self.inkSoft = Color(hex: tokens.inkSoft)
+        self.border = Color(hex: tokens.border)
+        self.brand = Color(hex: tokens.brand)
+        self.brandDeep = Color(hex: tokens.brandDeep)
+        self.accent = Color(hex: tokens.accent)
+        self.accentHover = Color(hex: tokens.accentHover)
+        self.amber = Color(hex: tokens.amber)
+        self.sageBg = Color(hex: tokens.sageBg)
+        self.sageInk = Color(hex: tokens.sageInk)
+        self.warnBg = Color(hex: tokens.warnBg)
+        self.warnInk = Color(hex: tokens.warnInk)
+        self.shadowColor = tokens.isDark ? Color.black.opacity(0.38) : Color(hex: tokens.ink).opacity(0.08)
+    }
 
-    /// Twilight Canopy (Nighttime: 7:00 PM – 6:59 AM) — exact match to styles.css [data-theme="dark"]
-    static let night = SanctuaryPalette(
-        isDark: true,
-        bg: Color(hex: 0x0D1715),
-        surface: Color(hex: 0x152421),
-        surfaceAlt: Color(hex: 0x1C302C),
-        ink: Color(hex: 0xF2EFE9),
-        inkSoft: Color(hex: 0x9BB2AC),
-        border: Color(hex: 0x253D38),
-        brand: Color(hex: 0x14332D),
-        brandDeep: Color(hex: 0x0B1D1A),
-        accent: Color(hex: 0xE86445),
-        accentHover: Color(hex: 0xF2795C),
-        amber: Color(hex: 0xF0AA3D),
-        sageBg: Color(hex: 0x173B2E),
-        sageInk: Color(hex: 0x7EE0B5),
-        warnBg: Color(hex: 0x3A2B12),
-        warnInk: Color(hex: 0xF6C571),
-        shadowColor: Color.black.opacity(0.38)
-    )
+    static let day = SanctuaryPalette(tokens: BiomeThemeRegistry.pack(for: .classic).day)
+    static let night = SanctuaryPalette(tokens: BiomeThemeRegistry.pack(for: .classic).night)
 }
 
 @MainActor
-final class ThemeManager: ObservableObject {
+final class ThemeManager: NSObject, ObservableObject {
     private static let storageKey = "avianlens_theme_mode_v2"
+    private static let biomeStorageKey = "avianlens_biome_mode_v1"
+    private static let seasonStorageKey = "avianlens_season_mode_v1"
+    private static let watchStyleStorageKey = "avianlens_watch_style_v1"
 
     @Published var schedule: AppearanceSchedule {
         didSet {
@@ -90,14 +75,65 @@ final class ThemeManager: ObservableObject {
         }
     }
 
+    @Published var selectedBiome: SanctuaryBiome {
+        didSet {
+            UserDefaults.standard.set(selectedBiome.rawValue, forKey: Self.biomeStorageKey)
+            if selectedBiome == .auto {
+                requestLocationBiomeRefresh()
+            }
+            recomputePalette()
+        }
+    }
+
+    @Published var selectedSeason: SanctuarySeason {
+        didSet {
+            UserDefaults.standard.set(selectedSeason.rawValue, forKey: Self.seasonStorageKey)
+            recomputePalette()
+        }
+    }
+
+    @Published var watchStyle: WatchStylePack {
+        didSet {
+            UserDefaults.standard.set(watchStyle.rawValue, forKey: Self.watchStyleStorageKey)
+            onThemeChanged?()
+        }
+    }
+
+    /// Gate controlled by `FeatureFlagStore.devBiomeThemes` (OFF in Prod -> Classic Sanctuary; ON in Dev!)
+    @Published var biomeThemesFeatureEnabled: Bool = false {
+        didSet {
+            recomputePalette()
+        }
+    }
+
+    @Published private(set) var detectedLocationBiome: SanctuaryBiome = .ncBlueRidge
+    @Published private(set) var detectedLocationLabel: String = "NC Piedmont & Blue Ridge"
     @Published private(set) var isNightActive: Bool = false
     @Published private(set) var palette: SanctuaryPalette = .day
 
-    private var timerCancellable: AnyCancellable?
+    var onThemeChanged: (() -> Void)?
 
-    init() {
+    private var timerCancellable: AnyCancellable?
+    private let locationManager = CLLocationManager()
+
+    override init() {
         let saved = UserDefaults.standard.string(forKey: Self.storageKey) ?? AppearanceSchedule.auto.rawValue
         self.schedule = AppearanceSchedule(rawValue: saved) ?? .auto
+
+        let savedBiome = UserDefaults.standard.string(forKey: Self.biomeStorageKey) ?? SanctuaryBiome.auto.rawValue
+        self.selectedBiome = SanctuaryBiome(rawValue: savedBiome) ?? .auto
+
+        let savedSeason = UserDefaults.standard.string(forKey: Self.seasonStorageKey) ?? SanctuarySeason.auto.rawValue
+        self.selectedSeason = SanctuarySeason(rawValue: savedSeason) ?? .auto
+
+        let savedWatchStyle = UserDefaults.standard.string(forKey: Self.watchStyleStorageKey) ?? WatchStylePack.fieldCompass.rawValue
+        self.watchStyle = WatchStylePack(rawValue: savedWatchStyle) ?? .fieldCompass
+
+        super.init()
+
+        locationManager.delegate = self
+        locationManager.desiredAccuracy = kCLLocationAccuracyKilometer // Battery-friendly coarse biome check
+
         recomputePalette()
 
         // Re-evaluate automatic Day/Night cycle every 60 seconds
@@ -106,6 +142,36 @@ final class ThemeManager: ObservableObject {
             .sink { [weak self] _ in
                 self?.recomputePalette()
             }
+    }
+
+    var effectiveBiome: SanctuaryBiome {
+        guard biomeThemesFeatureEnabled else { return .classic }
+        if selectedBiome == .auto {
+            return detectedLocationBiome
+        }
+        return selectedBiome
+    }
+
+    var effectiveSeason: SanctuarySeason {
+        selectedSeason.resolved
+    }
+
+    var activeBiomeBannerText: String {
+        let b = effectiveBiome
+        let s = effectiveSeason
+        if selectedBiome == .auto {
+            return "\(b.emoji) \(detectedLocationLabel) · \(s.emoji) \(s.shortName)"
+        }
+        return "\(b.emoji) \(b.shortTitle) · \(s.emoji) \(s.shortName)"
+    }
+
+    func requestLocationBiomeRefresh() {
+        let status = locationManager.authorizationStatus
+        if status == .notDetermined {
+            locationManager.requestWhenInUseAuthorization()
+        } else if status == .authorizedWhenInUse || status == .authorizedAlways {
+            locationManager.requestLocation()
+        }
     }
 
     static func isNightTimeNow(date: Date = Date()) -> Bool {
@@ -120,10 +186,16 @@ final class ThemeManager: ObservableObject {
         case .day: night = false
         case .night: night = true
         }
+        let tokens = BiomeThemeRegistry.resolvedTokens(
+            biome: effectiveBiome,
+            season: effectiveSeason,
+            isNight: night
+        )
         withAnimation(.easeInOut(duration: 0.35)) {
             self.isNightActive = night
-            self.palette = night ? .night : .day
+            self.palette = SanctuaryPalette(tokens: tokens)
         }
+        onThemeChanged?()
     }
 
     func toggleManualTheme() {
@@ -135,6 +207,10 @@ final class ThemeManager: ObservableObject {
     }
 
     var statusDescription: String {
+        let cycle = isNightActive ? "Night" : "Day"
+        if biomeThemesFeatureEnabled && effectiveBiome != .classic {
+            return "\(effectiveBiome.shortTitle) · \(effectiveSeason.shortName) (\(cycle))"
+        }
         switch schedule {
         case .auto:
             return isNightActive ? "Auto (Twilight Canopy)" : "Auto (Morning Meadow)"
@@ -143,6 +219,32 @@ final class ThemeManager: ObservableObject {
         case .night:
             return "Manual Night (Twilight Canopy)"
         }
+    }
+}
+
+extension ThemeManager: CLLocationManagerDelegate {
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let st = manager.authorizationStatus
+        if st == .authorizedWhenInUse || st == .authorizedAlways {
+            manager.requestLocation()
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let loc = locations.last else { return }
+        let resolved = LocationBiomeResolver.resolve(
+            latitude: loc.coordinate.latitude,
+            longitude: loc.coordinate.longitude
+        )
+        Task { @MainActor in
+            self.detectedLocationBiome = resolved.biome
+            self.detectedLocationLabel = resolved.detailLabel
+            self.recomputePalette()
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // Keep last detected / NC default gracefully when GPS is unavailable indoors
     }
 }
 

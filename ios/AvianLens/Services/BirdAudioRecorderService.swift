@@ -88,6 +88,27 @@ final class BirdAudioRecorderService: NSObject, ObservableObject {
         recordingsDirectory.appendingPathComponent(filename)
     }
 
+    /// Loads an .m4a bird song clip transferred from the companion Apple Watch app so
+    /// the user can play it back, run Hub AI Check, and add it straight to their Life List.
+    func importWatchRecording(fileURL: URL, durationSec: Double) {
+        let fname = fileURL.lastPathComponent
+        let defaultCandidates = BirdCatalog.shared.acousticProfiles.prefix(3).enumerated().map { idx, prof in
+            Top3Candidate(species: prof.commonName, confidence: max(0.50, 0.72 - Double(idx) * 0.11))
+        }
+        self.latestRecording = CapturedBirdRecording(
+            localFilename: fname,
+            fileURL: fileURL,
+            durationSec: max(1.0, durationSec),
+            dominantFreqHz: 3100,
+            bandwidthHz: 1100,
+            tonality: 0.66,
+            soundAnalysisBirdConfidence: 0.70,
+            detectedSoundLabels: ["apple_watch_recording"],
+            offlineCandidates: defaultCandidates
+        )
+        self.liveBirdLabel = "⌚️ Received \(String(format: "%.1fs", max(1.0, durationSec))) song from Apple Watch"
+    }
+
     // MARK: - Recording
 
     func startRecording() {

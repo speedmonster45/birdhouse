@@ -135,6 +135,64 @@ struct TopBarView: View {
                 .ignoresSafeArea(edges: .top)
             )
 
+            // Dev-Gated Seasonal & Location Biome Banner (A/B: biome_theme_badge)
+            if flags.devBiomeThemes {
+                let isRibbonB = flags.variant(for: "biome_theme_badge") == "B"
+                let previewBiomes: [SanctuaryBiome] = [
+                    .auto, .ncBlueRidge, .mnNorthwoods, .ncCoastOcean, .mnNorthShore, .swampWetlands, .azDesert, .nationalPark
+                ]
+                Button {
+                    let curIdx = previewBiomes.firstIndex(of: theme.selectedBiome) ?? 0
+                    let nextBiome = previewBiomes[(curIdx + 1) % previewBiomes.count]
+                    theme.selectedBiome = nextBiome
+                    flags.trackEvent(experiment: "biome_theme_badge", eventName: isRibbonB ? "ribbon_cycle_biome" : "pill_cycle_biome")
+                } label: {
+                    if isRibbonB {
+                        HStack(spacing: 8) {
+                            Image(systemName: theme.effectiveBiome.symbolName)
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(p.accent)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(theme.activeBiomeBannerText)
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundColor(p.ink)
+                                    .lineLimit(1)
+                                Text(theme.effectiveBiome.regionSubtitle)
+                                    .font(.system(size: 10))
+                                    .foregroundColor(p.inkSoft)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Text("Tap Biome ↻")
+                                .font(.system(size: 10, weight: .heavy))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(p.accent.opacity(0.15))
+                                .foregroundColor(p.accent)
+                                .clipShape(Capsule())
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(p.surfaceAlt)
+                        .overlay(Rectangle().fill(p.border).frame(height: 1), alignment: .bottom)
+                    } else {
+                        HStack(spacing: 6) {
+                            Text(theme.activeBiomeBannerText)
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(p.sageInk)
+                            Spacer()
+                            Text("Switch Biome ↻")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(p.inkSoft)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 5)
+                        .background(p.sageBg)
+                        .overlay(Rectangle().fill(p.border).frame(height: 1), alignment: .bottom)
+                    }
+                }
+            }
+
             // Sample Showcase Strip (matches web app demo-strip!)
             if store.showcaseActive {
                 HStack(spacing: 8) {

@@ -140,6 +140,36 @@ FLAG_DEFINITIONS: Dict[str, FeatureFlagDef] = {
         app_dev_default=True,
         env_var="FLAG_DEV_CAD_BLUEPRINT",
     ),
+    "control_center_scanner": FeatureFlagDef(
+        key="control_center_scanner",
+        label="Control Center & Siri Audio Scanner Shortcut",
+        description="Always-on iOS Control Center widget, Lock Screen shortcut, and Siri App Intent launching the Bird Song Scanner.",
+        prod_default=True,
+        dev_default=True,
+        app_prod_default=True,
+        app_dev_default=True,
+        env_var="FLAG_CONTROL_CENTER_SCANNER",
+    ),
+    "dev_biome_themes": FeatureFlagDef(
+        key="dev_biome_themes",
+        label="Seasonal & NC/MN/Biome Location Themes (Dev A/B)",
+        description="Adapts Day/Night palettes by Season and Location (NC Blue Ridge, MN Northwoods, ≤10 mi Ocean/Superior, Swamps/Sax-Zim Bog, AZ Desert, National Parks).",
+        prod_default=False,
+        dev_default=True,
+        app_prod_default=False,
+        app_dev_default=True,
+        env_var="FLAG_DEV_BIOME_THEMES",
+    ),
+    "dev_watch_styles": FeatureFlagDef(
+        key="dev_watch_styles",
+        label="Apple Watch Upgradeable Styles & Biome Sync (Dev A/B)",
+        description="Enables modular Watch Style switcher (Sanctuary / Field Compass / Trail Instrument) and A/B default testing.",
+        prod_default=False,
+        dev_default=True,
+        app_prod_default=False,
+        app_dev_default=True,
+        env_var="FLAG_DEV_WATCH_STYLES",
+    ),
 }
 
 # In-memory dev runtime overrides (only active when APP_ENV == "dev")

@@ -31,6 +31,7 @@ struct AvianLensApp: App {
     @StateObject private var flags: FeatureFlagStore
     @StateObject private var auth: AuthManager
     @StateObject private var pushManager = PushNotificationManager.shared
+    @StateObject private var watchBridge = PhoneWatchBridge.shared
     @StateObject private var store: AvianLensStore
 
     init() {
@@ -59,10 +60,65 @@ struct AvianLensApp: App {
                 .environmentObject(flags)
                 .environmentObject(auth)
                 .environmentObject(pushManager)
+                .environmentObject(watchBridge)
                 .environmentObject(store)
                 .preferredColorScheme(theme.preferredColorScheme)
+                .onOpenURL { url in
+                    if url.scheme == "avianlens" && (url.host == "listen" || url.path.contains("listen")) {
+                        openInstantAudioScanner(autoStart: true)
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .avianLensOpenAudioScanner)) { note in
+                    let autoStart = (note.userInfo?["autostart"] as? Bool) ?? true
+                    openInstantAudioScanner(autoStart: autoStart)
+                }
+                .onChange(of: flags.devBiomeThemes) { _, enabled in
+                    theme.biomeThemesFeatureEnabled = enabled
+                    if enabled && theme.selectedBiome == .auto {
+                        theme.requestLocationBiomeRefresh()
+                    }
+                    pushWatchSnapshot()
+                }
+                .onChange(of: flags.variants) { _, _ in
+                    if flags.devWatchStyles {
+                        let abStyle: WatchStylePack = flags.variant(for: "watch_default_style") == "B" ? .trailInstrument : .fieldCompass
+                        theme.watchStyle = abStyle
+                    }
+                    pushWatchSnapshot()
+                }
                 .task {
                     store.attachThemeManager(theme)
+                    theme.biomeThemesFeatureEnabled = flags.devBiomeThemes
+                    if flags.devBiomeThemes && theme.selectedBiome == .auto {
+                        theme.requestLocationBiomeRefresh()
+                    }
+                    theme.onThemeChanged = { [weak store] in
+                        guard store != nil else { return }
+                        pushWatchSnapshot()
+                    }
+
+                    // Wire Apple Watch bidirectional companion bridge
+                    watchBridge.onWatchRequestedScanner = {
+                        openInstantAudioScanner(autoStart: true)
+                    }
+                    watchBridge.onReceivedWatchAudioClip = { fileURL, duration, locationLabel in
+                        audioService.importWatchRecording(fileURL: fileURL, durationSec: duration)
+                        store.is3DShowcaseOpen = false
+                        store.selectedTab = .listen
+                        store.showToast("⌚️ Song received from Apple Watch (\(locationLabel))!")
+                    }
+                    watchBridge.onWatchToggledFavorite = { sid in
+                        if let match = store.effectiveSightings.first(where: { $0.id == sid }) {
+                            Task {
+                                await store.toggleFavorite(for: match)
+                                pushWatchSnapshot()
+                            }
+                        }
+                    }
+                    watchBridge.onWatchChangedStyle = { newStyle in
+                        theme.watchStyle = newStyle
+                    }
+
                     pushManager.onTokenUpdated = { _ in
                         Task { await store.registerPushTokenEverywhere() }
                     }
@@ -70,12 +126,57 @@ struct AvianLensApp: App {
                         Task {
                             await store.syncCloudAccountState()
                             await store.registerPushTokenEverywhere()
+                            pushWatchSnapshot()
                         }
                     }
+
                     await pushManager.refreshAuthorizationStatus()
                     await auth.refreshSession()
                     await store.refreshAll(isInitial: true)
+                    pushWatchSnapshot()
+
+                    // Handle cold launch from Control Center / Lock Screen / Action Button / Siri!
+                    if AudioScannerLaunchCoordinator.shared.consumePendingAutoStart() {
+                        openInstantAudioScanner(autoStart: true)
+                    }
                 }
         }
+    }
+
+    private func openInstantAudioScanner(autoStart: Bool) {
+        store.closeTourOnly()
+        store.is3DShowcaseOpen = false
+        store.selectedTab = .listen
+        if autoStart && !audioService.isRecording {
+            audioService.startRecording()
+        }
+    }
+
+    private func pushWatchSnapshot() {
+        let sightings = store.effectiveSightings
+        let lifeCount = store.effectiveLifeList.count
+        let recent = sightings.prefix(8).map { s in
+            WatchSightingItem(
+                id: s.id,
+                species: s.displaySpecies,
+                confidencePct: s.confidencePercent,
+                timestamp: s.timestamp,
+                isAudio: s.mediaType == .audio,
+                favorite: s.favorite
+            )
+        }
+        let snap = WatchSyncSnapshot(
+            speciesCount: lifeCount,
+            verifiedVisits: sightings.count,
+            lastSpecies: sightings.first?.displaySpecies ?? "Northern Cardinal",
+            lastUpdated: Date().timeIntervalSince1970,
+            activeBiomeRaw: theme.effectiveBiome.rawValue,
+            activeSeasonRaw: theme.effectiveSeason.rawValue,
+            isNight: theme.isNightActive,
+            watchStyleRaw: theme.watchStyle.rawValue,
+            locationLabel: theme.detectedLocationLabel,
+            recentSightings: recent
+        )
+        watchBridge.pushSnapshot(snap)
     }
 }

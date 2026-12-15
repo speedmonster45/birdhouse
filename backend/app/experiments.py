@@ -58,6 +58,20 @@ EXPERIMENTS: Dict[str, dict] = {
         "env_scope": "dev",
         "flag": "dev_cad_blueprint",
     },
+    "biome_theme_badge": {
+        "description": "Seasonal & Location Biome indicator: Compact header pill (A) vs. Atmospheric location/distance ribbon (B)",
+        "variants": ["A", "B"],
+        "default": "A",
+        "env_scope": "dev",
+        "flag": "dev_biome_themes",
+    },
+    "watch_default_style": {
+        "description": "Apple Watch Companion default style: Field Compass radar ring (A) vs. Trail Instrument telemetry HUD (B)",
+        "variants": ["A", "B"],
+        "default": "A",
+        "env_scope": "dev",
+        "flag": "dev_watch_styles",
+    },
 }
 
 
