@@ -15,6 +15,9 @@ struct FeederSettingsView: View {
     @State private var newHubURL = "http://avianlens.local:8000"
     @State private var newApiKey = "dev-feeder-key"
     @State private var manualPairError: String?
+    @State private var showABMetricsSheet = false
+    @State private var abSummary: ExperimentsSummaryPayload?
+    @State private var loadingABSummary = false
 
     var body: some View {
         let p = theme.palette
@@ -585,13 +588,56 @@ struct FeederSettingsView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
 
-                        // Live Dev Feature Flag Toggles
-                        Group {
+                        // Live Dev Feature Flag Toggles (OFF in Prod, ON in Dev)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("EXPERIMENTAL DEV FLAGS (OFF IN PROD)")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundColor(p.inkSoft)
+
+                            devFlagToggle("Prime Birding Activity Forecast", key: "dev_activity_forecast", value: flags.devActivityForecast, palette: p)
+                            devFlagToggle("Species Rarity & Discovery XP Badges", key: "dev_rarity_badges", value: flags.devRarityBadges, palette: p)
+                            devFlagToggle("Look-Alike Species Compare Helper", key: "dev_species_compare", value: flags.devSpeciesCompare, palette: p)
+                            devFlagToggle("3D CAD Blueprint Drawing Mode", key: "dev_cad_blueprint", value: flags.devCadBlueprint, palette: p)
                             devFlagToggle("USB Bench Snap (Dev Only)", key: "usb_snap_bench", value: flags.usbSnapBench, palette: p)
                             devFlagToggle("Phone Camera Capture (Prod + App)", key: "phone_camera_capture", value: flags.phoneCameraCapture, palette: p)
                             devFlagToggle("Bird Song Catcher (Prod + App)", key: "bird_song_catcher", value: flags.birdSongCatcher, palette: p)
                             devFlagToggle("Account & Google SSO (Prod + App)", key: "google_sso_auth", value: flags.googleSSOAuth, palette: p)
                             devFlagToggle("3D Birdhouse & Bird Model (Prod + App)", key: "showcase_3d_model", value: flags.showcase3DModel, palette: p)
+                        }
+
+                        Divider().overlay(p.border)
+
+                        // Interactive A/B Experiment Variant Switcher
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("A/B EXPERIMENT VARIANTS (LIVE SWITCH)")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundColor(p.inkSoft)
+
+                            abVariantRow("Forecast Style", key: "forecast_card_style", descA: "Dawn/Dusk Banner", descB: "6-Hr Strip + Seed ETA", palette: p)
+                            abVariantRow("Rarity Badge", key: "rarity_badge_style", descA: "Subtle Rarity Pill", descB: "Gold XP + Points", palette: p)
+                            abVariantRow("Species Compare", key: "compare_layout", descA: "Look-Alike Hint", descB: "Field-Mark Checklist", palette: p)
+                            abVariantRow("3D CAD Default", key: "cad_default_view", descA: "Printed Studio", descB: "CAD Blueprint", palette: p)
+                            abVariantRow("Confidence Pill", key: "confidence_display", descA: "Numeric % Pill", descB: "Verified High Tier", palette: p)
+                            abVariantRow("Feed Layout", key: "feed_layout", descA: "Editorial Grid", descB: "Wide Showcase", palette: p)
+
+                            Button {
+                                showABMetricsSheet = true
+                                loadingABSummary = true
+                                Task {
+                                    abSummary = await flags.fetchExperimentsSummary(baseURL: auth.accountServerURL)
+                                    loadingABSummary = false
+                                }
+                            } label: {
+                                Label("View Live A/B Conversion Metrics", systemImage: "chart.bar.xaxis")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .background(Color(hex: 0x7C3AED).opacity(0.14))
+                                    .foregroundColor(Color(hex: 0x7C3AED))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0x7C3AED).opacity(0.45), lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .padding(.top, 4)
                         }
                     }
                     .padding(16)
@@ -612,6 +658,9 @@ struct FeederSettingsView: View {
         .sheet(isPresented: $showManualPairAlert) {
             manualLocalPairSheet(palette: p)
         }
+        .sheet(isPresented: $showABMetricsSheet) {
+            abMetricsSheet(palette: p)
+        }
     }
 
     private func formatHour(_ hr: Int) -> String {
@@ -629,6 +678,101 @@ struct FeederSettingsView: View {
                 .foregroundColor(p.ink)
         }
         .tint(Color(hex: 0x7C3AED))
+    }
+
+    private func abVariantRow(
+        _ title: String,
+        key: String,
+        descA: String,
+        descB: String,
+        palette p: SanctuaryPalette
+    ) -> some View {
+        let current = flags.variant(for: key)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(p.ink)
+                Text(current == "A" ? "A: \(descA)" : "B: \(descB)")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(p.inkSoft)
+            }
+            Spacer()
+            Button {
+                flags.flipDevVariant(key)
+            } label: {
+                Text("Variant \(current)")
+                    .font(.system(size: 11.5, weight: .heavy))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(current == "B" ? Color(hex: 0x7C3AED) : p.surfaceAlt)
+                    .foregroundColor(current == "B" ? .white : p.ink)
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: 0x7C3AED).opacity(0.5), lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(p.surfaceAlt.opacity(0.6))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func abMetricsSheet(palette p: SanctuaryPalette) -> some View {
+        let keys = [
+            ("forecast_card_style", "Prime Birding Forecast"),
+            ("rarity_badge_style", "Species Rarity & XP"),
+            ("compare_layout", "Look-Alike Compare"),
+            ("cad_default_view", "3D CAD Default View"),
+            ("confidence_display", "Confidence Badge"),
+            ("feed_layout", "Feed Layout")
+        ]
+        return NavigationStack {
+            List {
+                Section("Visitor & Session") {
+                    LabeledContent("Visitor ID", value: flags.visitorId)
+                    LabeledContent("Server Env", value: abSummary?.env ?? flags.serverEnv)
+                    if let total = abSummary?.totalEvents {
+                        LabeledContent("Backend Tracked Events", value: "\(total)")
+                    }
+                }
+                Section("Live A/B Breakdown") {
+                    if loadingABSummary {
+                        ProgressView("Fetching /api/v1/experiments/summary...")
+                    } else {
+                        ForEach(keys, id: \.0) { expKey, title in
+                            let serverBucket = abSummary?.experiments?[expKey]
+                            let aServer = serverBucket?["A"]?.events ?? 0
+                            let bServer = serverBucket?["B"]?.events ?? 0
+                            let aLocal = flags.localEventCounts["\(expKey):A"] ?? 0
+                            let bLocal = flags.localEventCounts["\(expKey):B"] ?? 0
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(title).font(.headline)
+                                    Spacer()
+                                    Text("Active: \(flags.variant(for: expKey))")
+                                        .font(.caption.bold())
+                                        .foregroundColor(Color(hex: 0x7C3AED))
+                                }
+                                Text("Variant A: \(aServer) server · \(aLocal) this session")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                Text("Variant B: \(bServer) server · \(bLocal) this session")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Live A/B Metrics")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { showABMetricsSheet = false }
+                }
+            }
+        }
     }
 
     private func telemetryRow(_ key: String, _ value: String, palette p: SanctuaryPalette) -> some View {

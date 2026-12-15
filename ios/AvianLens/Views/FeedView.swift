@@ -3,6 +3,7 @@ import SwiftUI
 struct FeedView: View {
     @EnvironmentObject var theme: ThemeManager
     @EnvironmentObject var audioService: BirdAudioRecorderService
+    @EnvironmentObject var flags: FeatureFlagStore
     @EnvironmentObject var store: AvianLensStore
 
     @State private var searchQuery: String = ""
@@ -19,6 +20,10 @@ struct FeedView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 BentoStatsView()
+
+                if flags.devActivityForecast {
+                    devActivityForecastCard(allSightings: allSightings, palette: p)
+                }
 
                 if let rejected = store.lastRejected {
                     rejectedBanner(rejected, palette: p)
@@ -208,25 +213,72 @@ struct FeedView: View {
                         .clipped()
                 }
 
-                // Top Badges Overlay (Confidence pill + DEMO tag + Favorite Heart)
+                // Top Badges Overlay (Confidence pill + Dev Rarity XP + DEMO tag + Favorite Heart)
                 HStack(alignment: .top) {
-                    HStack(spacing: 6) {
-                        Text(s.mediaType == .audio ? "🎵 \(s.confidencePercent)% acoustic" : "\(s.confidencePercent)% match")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .foregroundColor(Color(hex: 0x9BE8C5))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color(hex: 0x102A25, alpha: 0.86))
-                            .clipShape(Capsule())
-
-                        if s.isLocalOnly {
-                            Text("ON-THE-GO")
-                                .font(.system(size: 10, weight: .heavy))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(p.brand)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            let confText: String = {
+                                if s.mediaType == .audio {
+                                    return "🎵 \(s.confidencePercent)% acoustic"
+                                }
+                                if flags.variant(for: "confidence_display") == "B" {
+                                    return "\(s.confidencePercent >= 92 ? "Verified High" : "Verified") · \(s.confidencePercent)%"
+                                }
+                                return "\(s.confidencePercent)% match"
+                            }()
+                            Text(confText)
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(Color(hex: 0x9BE8C5))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color(hex: 0x102A25, alpha: 0.86))
                                 .clipShape(Capsule())
+
+                            if s.isLocalOnly {
+                                Text("ON-THE-GO")
+                                    .font(.system(size: 10, weight: .heavy))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(p.brand)
+                                    .clipShape(Capsule())
+                            }
+                        }
+
+                        if flags.devRarityBadges {
+                            let rarity = DevFieldGuideHelper.rarity(for: s.displaySpecies)
+                            let isGoldB = flags.variant(for: "rarity_badge_style") == "B"
+                            Button {
+                                flags.trackEvent(
+                                    experiment: "rarity_badge_style",
+                                    eventName: isGoldB ? "xp_badge_click" : "pill_click"
+                                )
+                                store.showToast("\(rarity.icon) \(s.displaySpecies): \(rarity.tier) (+\(rarity.xp) XP)")
+                            } label: {
+                                if isGoldB {
+                                    Text("\(rarity.icon) +\(rarity.xp) XP · \(rarity.tier)")
+                                        .font(.system(size: 10.5, weight: .black))
+                                        .foregroundColor(Color(hex: 0x1A1305))
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            LinearGradient(
+                                                colors: [Color(hex: 0xFBBF24), Color(hex: 0xD97706)],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
+                                        )
+                                        .clipShape(Capsule())
+                                } else {
+                                    Text("\(rarity.icon) \(rarity.tier)")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .foregroundColor(Color(hex: 0xD7F5E5))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Color(hex: 0x1C3A2F, alpha: 0.88))
+                                        .clipShape(Capsule())
+                                }
+                            }
                         }
                     }
 
@@ -369,6 +421,99 @@ struct FeedView: View {
         }
         .frame(height: 176)
         .frame(maxWidth: .infinity)
+    }
+
+    private func devActivityForecastCard(allSightings: [Sighting], palette p: SanctuaryPalette) -> some View {
+        let nowHr = Calendar.current.component(.hour, from: Date())
+        let variant = flags.variant(for: "forecast_card_style")
+        let nextPeak = nowHr < 8 ? "6:30–8:30 AM Dawn Chorus" : (nowHr < 17 ? "5:15–6:45 PM Golden Hour" : "Tomorrow 6:30 AM Dawn Rush")
+        let seedDays = max(1, 5 - min(4, allSightings.count / 8))
+        let curve = [10, 8, 7, 6, 12, 34, 78, 92, 84, 62, 48, 38, 34, 36, 44, 66, 82, 88, 56, 22, 12, 10, 8, 8]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("🧪 DEV A/B · VAR \(variant)")
+                    .font(.system(size: 9.5, weight: .black))
+                    .foregroundColor(p.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(p.accent.opacity(0.14))
+                    .clipShape(Capsule())
+                Spacer()
+                Text("Seed ETA: \(seedDays)d")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundColor(p.inkSoft)
+            }
+
+            if variant == "A" {
+                Button {
+                    flags.trackEvent(experiment: "forecast_card_style", eventName: "banner_click")
+                    store.showToast("Prime Window logged (Variant A)")
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("🌅 Prime Birding Window")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(p.ink)
+                            Text(nextPeak)
+                                .font(.system(size: 12.5))
+                                .foregroundColor(p.inkSoft)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(p.accent)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("📈 6-Hour Activity Forecast • \(nextPeak)")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(p.ink)
+
+                    HStack(spacing: 6) {
+                        ForEach(0..<6, id: \.self) { offset in
+                            let hr = (nowHr + offset) % 24
+                            let prob = curve[hr]
+                            let lbl = hr == 0 ? "12a" : (hr == 12 ? "12p" : (hr > 12 ? "\(hr - 12)p" : "\(hr)a"))
+                            let isPeak = prob >= 75
+                            Button {
+                                flags.trackEvent(experiment: "forecast_card_style", eventName: "hour_slot_click")
+                                store.showToast("\(lbl): \(prob)% backyard activity chance")
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Text(lbl)
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .foregroundColor(p.inkSoft)
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .bottom) {
+                                            Capsule().fill(p.border)
+                                            Capsule()
+                                                .fill(isPeak ? p.accent : p.brand)
+                                                .frame(height: max(5, geo.size.height * CGFloat(prob) / 100.0))
+                                        }
+                                    }
+                                    .frame(width: 10, height: 34)
+                                    Text("\(prob)%")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(isPeak ? p.accent : p.ink)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .background(isPeak ? p.accent.opacity(0.11) : p.surfaceAlt)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(isPeak ? p.accent : p.border, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(p.surface)
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(p.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .shadow(color: p.shadowColor, radius: 8, x: 0, y: 3)
     }
 
     private func emptyFeedCard(palette p: SanctuaryPalette) -> some View {

@@ -118,7 +118,15 @@ let state = {
   env: "prod",
   isDev: false,
   visitorId: "",
-  variants: { confidence_display: "A", feed_layout: "A", tour_cta: "A" },
+  variants: {
+    confidence_display: "A",
+    feed_layout: "A",
+    tour_cta: "A",
+    forecast_card_style: "A",
+    rarity_badge_style: "A",
+    compare_layout: "A",
+    cad_default_view: "A"
+  },
   flags: {
     usb_snap_bench: false,
     phone_camera_capture: true,
@@ -127,7 +135,11 @@ let state = {
     lan_only_feeder_control: true,
     showcase_3d_model: true,
     dev_ab_switcher: false,
-    sample_showcase_mode: true
+    sample_showcase_mode: true,
+    dev_activity_forecast: false,
+    dev_rarity_badges: false,
+    dev_species_compare: false,
+    dev_cad_blueprint: false
   },
   auth: {
     authenticated: false,
@@ -249,9 +261,10 @@ function applyFeatureFlagsToUI() {
   if (btnAcct) btnAcct.classList.toggle("hidden", !authOn);
   if (devBar) devBar.classList.toggle("hidden", !devBarOn);
   if (flagBtnUsb) {
-    flagBtnUsb.textContent = `USB Snap: ${usbOn ? "ON" : "OFF"}`;
+    flagBtnUsb.textContent = `USB: ${usbOn ? "ON" : "OFF"}`;
     flagBtnUsb.classList.toggle("active", usbOn);
   }
+  syncDevAbButtons();
 
   if (usbOn) {
     fetch("/api/v1/usb-ports")
@@ -280,6 +293,7 @@ async function toggleDevFlag(key) {
       const data = await res.json();
       state.flags = { ...state.flags, ...(data.flags || {}) };
       applyFeatureFlagsToUI();
+      renderAll();
     }
   } catch {}
 }
@@ -439,21 +453,105 @@ async function initExperiments() {
     }
     trackAbEvent("feed_layout", "page_view");
     trackAbEvent("confidence_display", "page_view");
+    if (state.isDev) {
+      trackAbEvent("forecast_card_style", "impression");
+      trackAbEvent("rarity_badge_style", "impression");
+    }
   } catch {}
 }
 
 function syncDevAbButtons() {
-  const b1 = document.getElementById("ab-btn-conf");
-  const b2 = document.getElementById("ab-btn-layout");
-  if (b1) b1.textContent = `Badge: ${state.variants.confidence_display}`;
-  if (b2) b2.textContent = `Layout: ${state.variants.feed_layout}`;
+  const map = [
+    ["ab-btn-conf", "Badge", "confidence_display"],
+    ["ab-btn-layout", "Layout", "feed_layout"],
+    ["ab-btn-forecast", "Forecast", "forecast_card_style"],
+    ["ab-btn-rarity", "Rarity", "rarity_badge_style"],
+    ["ab-btn-compare", "Compare", "compare_layout"],
+    ["ab-btn-cad", "3D CAD", "cad_default_view"]
+  ];
+  for (const [id, label, key] of map) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    const v = state.variants[key] || "A";
+    btn.textContent = `${label}: ${v}`;
+    btn.classList.toggle("active", v === "B");
+  }
 }
 
 function flipDevVariant(expKey) {
   if (!state.isDev) return;
   state.variants[expKey] = state.variants[expKey] === "A" ? "B" : "A";
   syncDevAbButtons();
+  trackAbEvent(expKey, "variant_switched");
   renderAll();
+  if (expKey === "cad_default_view" && cadViewerInstance && document.body.classList.contains("cad-open")) {
+    cadViewerInstance.blueprintMode = state.variants.cad_default_view === "B";
+    const bpBtn = document.getElementById("cad-btn-blueprint");
+    if (bpBtn) bpBtn.classList.toggle("active", cadViewerInstance.blueprintMode);
+    cadViewerInstance._applyRenderMode();
+  }
+}
+
+async function openDevLabModal() {
+  const modal = document.getElementById("dev-lab-modal");
+  const box = document.getElementById("dev-lab-content");
+  if (!modal || !box) return;
+  modal.classList.remove("hidden");
+  box.innerHTML = `<div class="modal-pad"><p>Loading live Dev Flags &amp; A/B metrics...</p></div>`;
+  let summary = null;
+  try {
+    summary = await fetch("/api/v1/experiments/summary").then((r) => r.json());
+  } catch {}
+
+  const devFlagDefs = [
+    ["dev_activity_forecast", "Prime Birding Activity Forecast", "forecast_card_style", "A: Dawn/Dusk Banner", "B: 6-Hr Strip + Seed ETA"],
+    ["dev_rarity_badges", "Species Rarity & Discovery XP", "rarity_badge_style", "A: Subtle Rarity Pill", "B: Gold XP + Points"],
+    ["dev_species_compare", "Look-Alike Species Compare Helper", "compare_layout", "A: Look-Alike Hints", "B: Field-Mark Checklist"],
+    ["dev_cad_blueprint", "3D CAD Blueprint Drawing Mode", "cad_default_view", "A: Printed Studio", "B: CAD Blueprint Default"],
+    ["usb_snap_bench", "USB-C Bench Snap (iPhone-safe)", null, "", ""]
+  ];
+
+  const rowsHtml = devFlagDefs.map(([flagKey, title, expKey, labelA, labelB]) => {
+    const on = Boolean(state.flags[flagKey]);
+    const variant = expKey ? (state.variants[expKey] || "A") : null;
+    const stats = expKey && summary?.experiments?.[expKey] ? summary.experiments[expKey] : null;
+    const aCnt = stats?.A?.events || 0;
+    const bCnt = stats?.B?.events || 0;
+    return `<div class="dev-lab-row">
+      <div style="flex:1">
+        <strong>${escapeHtml(title)}</strong>
+        <div style="font-size:11px;color:var(--ink-soft)">
+          Flag <code>${flagKey}</code> (OFF in Prod)
+          ${expKey ? ` · ${labelA} vs ${labelB}` : ""}
+          ${expKey ? `<br>Live A/B Events — <b>A:</b> ${aCnt} · <b>B:</b> ${bCnt}` : ""}
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <button class="btn ${on ? "btn-primary" : "btn-subtle"}" style="padding:5px 10px;font-size:11.5px" onclick="toggleDevFlag('${flagKey}').then(openDevLabModal)">${on ? "ON" : "OFF"}</button>
+        ${expKey ? `<button class="btn btn-subtle" style="padding:5px 10px;font-size:11.5px" onclick="flipDevVariant('${expKey}');openDevLabModal()">Var ${variant}</button>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+
+  box.innerHTML = `<div class="modal-pad">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <h2 id="dev-lab-title" style="font-family:Georgia,serif;margin:0">🧪 Dev Feature Flags &amp; A/B Lab</h2>
+      <button class="btn btn-subtle" onclick="closeDevLabModal()">✕ Close</button>
+    </div>
+    <p class="panel-sub" style="margin-bottom:12px">All experimental features below are strictly <b>OFF in Prod</b> and ON in Dev. Flip Variant A/B live and verify conversion events below.</p>
+    ${rowsHtml}
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:12px;color:var(--ink-soft)">
+      <span>Total tracked A/B events: <b>${summary?.total_events ?? 0}</b></span>
+      <div style="display:flex;gap:10px">
+        <a href="/api/v1/flags" target="_blank" style="color:var(--accent);font-weight:700">Flags JSON</a>
+        <a href="/api/v1/experiments/summary" target="_blank" style="color:var(--accent);font-weight:700">Summary JSON</a>
+      </div>
+    </div>
+  </div>`;
+}
+
+function closeDevLabModal() {
+  document.getElementById("dev-lab-modal")?.classList.add("hidden");
 }
 
 function trackAbEvent(experiment, eventName) {
@@ -868,9 +966,111 @@ function renderAll() {
   document.getElementById("stat-rssi").textContent = st.rssi ? `${st.rssi} dBm Wi-Fi` : "Direct USB-C Demo Mode";
 
   renderRejectBanner();
+  renderDevForecast(sightings);
   renderFeed(sightings);
   renderLifeListAndTrackers(sightings, lifelist);
   renderTelemetry(st, confPct);
+}
+
+// ============================================================================
+// DEV-GATED FEATURE 1: Prime Birding Activity Forecast (A/B: forecast_card_style)
+// ============================================================================
+function renderDevForecast(sightings) {
+  const slot = document.getElementById("dev-forecast-slot");
+  if (!slot) return;
+  if (!state.flags.dev_activity_forecast) {
+    slot.classList.add("hidden");
+    slot.innerHTML = "";
+    return;
+  }
+  slot.classList.remove("hidden");
+  const nowHr = new Date().getHours();
+  const variant = state.variants.forecast_card_style || "A";
+  const nextPeak = nowHr < 8 ? "6:30–8:30 AM Dawn Chorus" : nowHr < 17 ? "5:15–6:45 PM Golden Hour" : "Tomorrow 6:30 AM Dawn Rush";
+  const seedDays = Math.max(1, 5 - Math.min(4, Math.floor(sightings.length / 8)));
+
+  if (variant === "A") {
+    slot.innerHTML = `<div class="dev-forecast-card" onclick="trackAbEvent('forecast_card_style','banner_click')" style="cursor:pointer">
+      <div class="dev-forecast-head">
+        <div>
+          <span class="dev-pill-tag">🧪 Dev A/B · Var A</span>
+          <strong style="margin-left:8px;font-size:14px">🌅 Prime Birding Window: ${nextPeak}</strong>
+        </div>
+        <span style="font-size:12px;color:var(--ink-soft)">Est. hopper refill in <b>${seedDays} days</b> · Tap to log A/B click</span>
+      </div>
+    </div>`;
+    return;
+  }
+
+  // Variant B: 6-Hour Activity Probability Strip + Seed Refill ETA
+  const curve = [10, 8, 7, 6, 12, 34, 78, 92, 84, 62, 48, 38, 34, 36, 44, 66, 82, 88, 56, 22, 12, 10, 8, 8];
+  const slots = [];
+  for (let i = 0; i < 6; i++) {
+    const hr = (nowHr + i) % 24;
+    const prob = curve[hr];
+    const lbl = hr === 0 ? "12a" : hr === 12 ? "12p" : hr > 12 ? `${hr - 12}p` : `${hr}a`;
+    slots.push({ lbl, prob, peak: prob >= 75 });
+  }
+  slot.innerHTML = `<div class="dev-forecast-card">
+    <div class="dev-forecast-head">
+      <div>
+        <span class="dev-pill-tag">🧪 Dev A/B · Var B</span>
+        <strong style="margin-left:8px;font-size:14px">📈 6-Hour Backyard Activity Forecast</strong>
+      </div>
+      <span style="font-size:12px;color:var(--ink-soft)">Next Peak: <b>${nextPeak}</b> · Seed ETA: <b>${seedDays}d</b></span>
+    </div>
+    <div class="forecast-strip">
+      ${slots.map((x) => `<div class="forecast-slot ${x.peak ? "peak" : ""}" onclick="trackAbEvent('forecast_card_style','hour_slot_click')">
+        <div style="font-size:11px;font-weight:700;color:var(--ink-soft)">${x.lbl}</div>
+        <div class="forecast-bar-track"><div class="forecast-bar-fill" style="width:${x.prob}%"></div></div>
+        <div style="font-size:11.5px;font-weight:800">${x.prob}%</div>
+      </div>`).join("")}
+    </div>
+  </div>`;
+}
+
+// ============================================================================
+// DEV-GATED FEATURE 2 & 3 HELPERS: Species Rarity XP + Look-Alike Field Marks
+// ============================================================================
+function getSpeciesRarity(speciesName) {
+  const s = (speciesName || "").toLowerCase();
+  if (s.includes("tanager") || s.includes("bunting") || s.includes("oriole") || s.includes("grosbeak")) {
+    return { tier: "Rare Visitor", xp: 150, icon: "✨" };
+  }
+  if (s.includes("goldfinch") || s.includes("bluebird") || s.includes("woodpecker") || s.includes("nuthatch")) {
+    return { tier: "Uncommon", xp: 85, icon: "🌟" };
+  }
+  return { tier: "Yard Regular", xp: 40, icon: "🌿" };
+}
+
+function getSpeciesCompareInfo(speciesName) {
+  const s = (speciesName || "").toLowerCase();
+  if (s.includes("cardinal")) {
+    return {
+      lookAlike: "Pyrrhuloxia / Scarlet Tanager",
+      tip: "Look for the thick conical coral-red bill, crisp black face mask, and tall pointed crest (Tanagers lack a crest and have black wings).",
+      marks: ["Thick conical coral-red seed bill", "Distinct black facial mask around bill", "Pointed red head crest"]
+    };
+  }
+  if (s.includes("chickadee")) {
+    return {
+      lookAlike: "Carolina Chickadee / Tufted Titmouse",
+      tip: "Bright white cheeks framed by a solid black cap and bib, with clean pale wing-feather edgings.",
+      marks: ["Solid jet-black cap & throat bib", "Bright snow-white cheek patches", "Pale white edging on secondary wing feathers"]
+    };
+  }
+  if (s.includes("goldfinch")) {
+    return {
+      lookAlike: "Yellow Warbler / Pine Siskin",
+      tip: "Conical pinkish-orange seed bill plus bold jet-black wings with bright white wingbars.",
+      marks: ["Short conical finch bill", "Black forehead cap & dark wings", "Crisp white wingbars"]
+    };
+  }
+  return {
+    lookAlike: "Regional Backyard Songbirds",
+    tip: "Compare bill shape (conical seed-eater vs slender insectivore), wingbars, and eye-ring contrast.",
+    marks: ["Bill shape matches species diet", "Distinctive head/crown pattern", "Wingbar or tail feather markings visible"]
+  };
 }
 
 function renderRejectBanner() {
@@ -945,11 +1145,20 @@ function renderFeed(sightings) {
         state.variants.confidence_display === "B"
           ? `${pct >= 92 ? "Verified High" : "Verified"} · ${pct}%`
           : `${pct}% match`;
+      const rarity = getSpeciesRarity(name);
+      const rarityHtml = state.flags.dev_rarity_badges
+        ? state.variants.rarity_badge_style === "B"
+          ? `<span class="rarity-xp-gold" onclick="event.stopPropagation();trackAbEvent('rarity_badge_style','xp_badge_click')">${rarity.icon} +${rarity.xp} XP · ${rarity.tier}</span>`
+          : `<span class="rarity-pill" onclick="event.stopPropagation();trackAbEvent('rarity_badge_style','pill_click')">${rarity.icon} ${rarity.tier}</span>`
+        : "";
       return `<article class="bird-card">
         <div class="photo-wrap" onclick="openLightbox('${escapeJs(s.id)}')" data-tooltip="Open full-resolution photo, Top-3 AI scores, and edit tools">
           <img src="${s.image_path}" alt="${escapeHtml(name)}" loading="lazy">
           <div class="photo-badges">
-            <span class="conf-pill">${confLabel}</span>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+              <span class="conf-pill">${confLabel}</span>
+              ${rarityHtml}
+            </div>
             <div style="display:flex;gap:6px;align-items:center">
               ${s.is_sample ? `<span class="sample-tag">DEMO</span>` : ""}
               <button class="fav-btn ${s.favorite ? "is-fav" : ""}" data-tooltip="${s.favorite ? "Remove from Favorites" : "Save to Favorites"}" onclick="event.stopPropagation();toggleFavorite('${escapeJs(s.id)}', ${s.favorite ? "false" : "true"})" aria-label="Favorite sighting">
@@ -1079,6 +1288,33 @@ function openLightbox(id) {
         .join("")
     : "";
 
+  let compareHtml = "";
+  if (state.flags.dev_species_compare) {
+    const cmp = getSpeciesCompareInfo(name);
+    const cmpVar = state.variants.compare_layout || "A";
+    trackAbEvent("compare_layout", "drawer_viewed");
+    if (cmpVar === "A") {
+      compareHtml = `<div class="compare-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <strong style="font-size:12.5px">🔎 Look-Alike Guide: vs. ${escapeHtml(cmp.lookAlike)}</strong>
+          <span class="dev-pill-tag">Dev A/B · Var A</span>
+        </div>
+        <p style="font-size:12.5px;color:var(--ink-soft);margin:0">${escapeHtml(cmp.tip)}</p>
+      </div>`;
+    } else {
+      compareHtml = `<div class="compare-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <strong style="font-size:12.5px">✅ Field-Mark Verification Checklist (vs. ${escapeHtml(cmp.lookAlike)})</strong>
+          <span class="dev-pill-tag">Dev A/B · Var B</span>
+        </div>
+        ${cmp.marks.map((mk, idx) => `<label class="compare-check-row" onclick="this.classList.toggle('checked');trackAbEvent('compare_layout','mark_checked_${idx}')">
+          <input type="checkbox" style="width:16px;height:16px;accent-color:#25A168">
+          <span>${escapeHtml(mk)}</span>
+        </label>`).join("")}
+      </div>`;
+    }
+  }
+
   document.getElementById("lightbox-content").innerHTML = `
     <img class="modal-img" src="${s.image_path}" alt="${escapeHtml(name)}">
     <div class="modal-pad">
@@ -1090,6 +1326,7 @@ function openLightbox(id) {
       <p style="margin:10px 0">${escapeHtml(s.field_note || "")}</p>
       ${s.plumage_notes ? `<p style="font-size:13px;color:var(--ink-soft)"><b>Plumage:</b> ${escapeHtml(s.plumage_notes)}</p>` : ""}
       ${barsHtml ? `<div style="margin:14px 0"><strong style="font-size:12px;text-transform:uppercase;color:var(--ink-soft)">Top-3 AI Match Scores</strong>${barsHtml}</div>` : ""}
+      ${compareHtml}
       ${
         s.is_sample
           ? `<p class="meta-line">Sample preview card — stays visible until your first real bird photo is captured.</p>`
@@ -1244,13 +1481,16 @@ async function openHidden3DShowcase() {
   stage.setAttribute("aria-hidden", "false");
   document.body.classList.add("cad-open");
 
+  const startInBlueprint = Boolean(state.flags.dev_cad_blueprint && state.variants.cad_default_view === "B");
+  trackAbEvent("cad_default_view", "cad_open");
+
   if (!cadViewerInstance && !cadLoading) {
     cadLoading = true;
     const card = document.getElementById("cad-annotation-card");
-    if (card) card.innerHTML = `<div class="cad-anno-empty">Initializing 3D WebGL CAD Assembly...</div>`;
+    if (card) card.innerHTML = `<div class="cad-anno-empty">Initializing High-Detail 3D Printed &amp; Blueprint CAD Assembly...</div>`;
     try {
       const mod = await import("/static/cad_viewer.js");
-      cadViewerInstance = new mod.AvianLens3DViewer(stage);
+      cadViewerInstance = new mod.AvianLens3DViewer(stage, { initialBlueprint: startInBlueprint });
       cadViewerInstance.selectPart(null);
       cadViewerInstance.start();
     } catch (err) {
@@ -1259,6 +1499,10 @@ async function openHidden3DShowcase() {
       cadLoading = false;
     }
   } else if (cadViewerInstance) {
+    cadViewerInstance.blueprintMode = startInBlueprint;
+    const bpBtn = document.getElementById("cad-btn-blueprint");
+    if (bpBtn) bpBtn.classList.toggle("active", startInBlueprint);
+    cadViewerInstance._applyRenderMode();
     cadViewerInstance.start();
   }
 }
@@ -1276,6 +1520,7 @@ window.addEventListener("keydown", (e) => {
       return;
     }
     closeLightbox();
+    closeDevLabModal();
     if (state.tourOpen) closeTourOnly();
   }
 });

@@ -14,18 +14,49 @@ AB_ENABLED = os.getenv("AB_ENABLED", "true").lower() in ("1", "true", "yes")
 EXPERIMENTS: Dict[str, dict] = {
     "confidence_display": {
         "description": "Percentage pill vs. trust-tier badge on sighting cards",
-        "variants": ["A", "B"],  # A = "94% match", B = "High Match · 94%"
+        "variants": ["A", "B"],  # A = "94% match", B = "Verified High · 94%"
         "default": "A",
+        "env_scope": "all",
     },
     "feed_layout": {
         "description": "Standard 3-col editorial cards vs. spacious 2-col photo showcase",
         "variants": ["A", "B"],  # A = standard grid, B = wide showcase cards
         "default": "A",
+        "env_scope": "all",
     },
     "tour_cta": {
         "description": "Subtle demo banner vs. prominent quick-tour CTA",
         "variants": ["A", "B"],
         "default": "A",
+        "env_scope": "all",
+    },
+    "forecast_card_style": {
+        "description": "Prime Birding Window forecast: Compact Dawn/Dusk banner (A) vs. 6-Hour Probability Strip (B)",
+        "variants": ["A", "B"],
+        "default": "A",
+        "env_scope": "dev",
+        "flag": "dev_activity_forecast",
+    },
+    "rarity_badge_style": {
+        "description": "Species Rarity & Discovery XP: Subtle rarity pill (A) vs. Gold XP badge + Discovery Points (B)",
+        "variants": ["A", "B"],
+        "default": "A",
+        "env_scope": "dev",
+        "flag": "dev_rarity_badges",
+    },
+    "compare_layout": {
+        "description": "Look-Alike Species Helper: Field-guide hint drawer (A) vs. Interactive field-mark checklist (B)",
+        "variants": ["A", "B"],
+        "default": "A",
+        "env_scope": "dev",
+        "flag": "dev_species_compare",
+    },
+    "cad_default_view": {
+        "description": "3D Model Viewer Default Style: Bambu P2S 3D-Printed Studio (A) vs. CAD Assembly Blueprint (B)",
+        "variants": ["A", "B"],
+        "default": "A",
+        "env_scope": "dev",
+        "flag": "dev_cad_blueprint",
     },
 }
 

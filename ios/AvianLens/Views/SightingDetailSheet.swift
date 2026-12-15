@@ -4,6 +4,7 @@ struct SightingDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var theme: ThemeManager
     @EnvironmentObject var audioService: BirdAudioRecorderService
+    @EnvironmentObject var flags: FeatureFlagStore
     @EnvironmentObject var store: AvianLensStore
 
     let sighting: Sighting
@@ -11,6 +12,7 @@ struct SightingDetailSheet: View {
     @State private var editedSpecies: String = ""
     @State private var editedNotes: String = ""
     @State private var confirmDelete = false
+    @State private var checkedMarks: Set<Int> = []
 
     var body: some View {
         let p = theme.palette
@@ -98,6 +100,10 @@ struct SightingDetailSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(p.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 14))
 
+                    if flags.devSpeciesCompare {
+                        devSpeciesCompareCard(palette: p)
+                    }
+
                     if sighting.isSample {
                         Text("Sample preview card — stays visible until your first real bird photo or bird song is saved.")
                             .font(.system(size: 12.5))
@@ -177,6 +183,9 @@ struct SightingDetailSheet: View {
             .onAppear {
                 editedSpecies = sighting.displaySpecies
                 editedNotes = sighting.userNotes
+                if flags.devSpeciesCompare {
+                    flags.trackEvent(experiment: "compare_layout", eventName: "drawer_viewed")
+                }
             }
             .confirmationDialog("Delete this sighting permanently?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete Permanently", role: .destructive) {
@@ -195,6 +204,75 @@ struct SightingDetailSheet: View {
             return "\(sighting.formattedDate) • \(String(format: "%.1fs", max(1.0, sighting.audioDurationSec))) audio • \(loc)"
         }
         return "\(sighting.formattedDate) • \(sighting.distanceMm > 0 ? sighting.distanceMm : 220) mm focal zone"
+    }
+
+    private func devSpeciesCompareCard(palette p: SanctuaryPalette) -> some View {
+        let info = DevFieldGuideHelper.compareInfo(for: sighting.displaySpecies)
+        let variant = flags.variant(for: "compare_layout")
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(variant == "A" ? "🔎 Look-Alike Guide" : "✅ Field-Mark Verification")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundColor(p.ink)
+                Spacer()
+                Text("DEV A/B · VAR \(variant)")
+                    .font(.system(size: 9.5, weight: .black))
+                    .foregroundColor(p.accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(p.accent.opacity(0.14))
+                    .clipShape(Capsule())
+            }
+
+            Text("Compare vs. \(info.lookAlike)")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(p.inkSoft)
+
+            if variant == "A" {
+                Text(info.tip)
+                    .font(.system(size: 13))
+                    .foregroundColor(p.ink)
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(Array(info.marks.enumerated()), id: \.offset) { idx, mark in
+                        let checked = checkedMarks.contains(idx)
+                        Button {
+                            if checked {
+                                checkedMarks.remove(idx)
+                            } else {
+                                checkedMarks.insert(idx)
+                                flags.trackEvent(experiment: "compare_layout", eventName: "mark_checked_\(idx)")
+                            }
+                        } label: {
+                            HStack(spacing: 9) {
+                                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                                    .foregroundColor(checked ? Color(hex: 0x25A168) : p.inkSoft)
+                                Text(mark)
+                                    .font(.system(size: 13))
+                                    .foregroundColor(p.ink)
+                                    .multilineTextAlignment(.leading)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(checked ? Color(hex: 0x25A168, alpha: 0.12) : p.bg)
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(checked ? Color(hex: 0x25A168) : p.border, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                        }
+                    }
+                    HStack {
+                        Spacer()
+                        Text("\(checkedMarks.count) / \(info.marks.count) field marks verified")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundColor(checkedMarks.count == info.marks.count ? Color(hex: 0x25A168) : p.inkSoft)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(p.surface)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(p.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
     private func audioPlayerBanner(palette p: SanctuaryPalette) -> some View {

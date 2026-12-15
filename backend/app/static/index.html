@@ -43,12 +43,14 @@
 
   <div id="dev-ab-bar" class="dev-ab-bar hidden" role="region" aria-label="Development A/B testing and feature flags">
     <span class="dev-badge">DEV / STAGING</span>
-    <span>Flags &amp; A/B:</span>
-    <button id="flag-btn-usb" onclick="toggleDevFlag('usb_snap_bench')" data-tooltip="Toggle Dev-Only USB Snap visibility (Always OFF in Prod)">USB Snap: ON</button>
-    <button id="ab-btn-conf" onclick="flipDevVariant('confidence_display')" data-tooltip="Toggle confidence badge between percentage pill (A) and trust tier (B)">Badge: A</button>
-    <button id="ab-btn-layout" onclick="flipDevVariant('feed_layout')" data-tooltip="Toggle feed between 3-col editorial grid (A) and wide showcase cards (B)">Layout: A</button>
-    <a href="/api/v1/flags" target="_blank" style="color:#9BE8C5;font-weight:700" data-tooltip="Inspect Prod/Dev/App feature flag matrix JSON">Flags JSON</a>
-    <a href="/api/v1/experiments/summary" target="_blank" style="color:#C4B5FD;font-weight:700" data-tooltip="View live JSON A/B conversion event metrics">Metrics →</a>
+    <button id="flag-btn-usb" onclick="toggleDevFlag('usb_snap_bench')" data-tooltip="Toggle Dev-Only USB Snap visibility (Always OFF in Prod)">USB: ON</button>
+    <button id="ab-btn-conf" onclick="flipDevVariant('confidence_display')" data-tooltip="Confidence badge: % pill (A) vs Verified tier (B)">Badge: A</button>
+    <button id="ab-btn-layout" onclick="flipDevVariant('feed_layout')" data-tooltip="Feed layout: 3-col grid (A) vs wide cards (B)">Layout: A</button>
+    <button id="ab-btn-forecast" onclick="flipDevVariant('forecast_card_style')" data-tooltip="Prime Birding Forecast: Compact Dawn/Dusk banner (A) vs 6-Hr Activity Strip (B)">Forecast: A</button>
+    <button id="ab-btn-rarity" onclick="flipDevVariant('rarity_badge_style')" data-tooltip="Species Rarity: Subtle pill (A) vs Gold XP + Points badge (B)">Rarity: A</button>
+    <button id="ab-btn-compare" onclick="flipDevVariant('compare_layout')" data-tooltip="Look-Alike Helper: Quick hint card (A) vs Field-Mark Checklist (B)">Compare: A</button>
+    <button id="ab-btn-cad" onclick="flipDevVariant('cad_default_view')" data-tooltip="3D Viewer Default: Printed PLA Studio (A) vs Technical CAD Blueprint (B)">3D CAD: A</button>
+    <button onclick="openDevLabModal()" style="background:rgba(155,232,197,.18);border-color:#9BE8C5;color:#9BE8C5;font-weight:800" data-tooltip="Open interactive Dev Feature Flag & live A/B Metrics Lab">🧪 Dev Lab</button>
   </div>
 
   <div id="demo-banner" class="demo-strip hidden" role="status">
@@ -87,6 +89,7 @@
 
     <!-- TAB 1: SIGHTINGS FEED -->
     <section id="tab-feed" aria-label="Bird sightings feed">
+      <div id="dev-forecast-slot" class="hidden"></div>
       <div id="feed-toolbar" class="toolbar">
         <input id="search-input" class="search-input" type="search" placeholder="Search species or field notes..." oninput="renderAll()" aria-label="Search sightings">
         <div id="filter-pills" class="pill-row"></div>
@@ -219,6 +222,11 @@
     <div class="modal-card" style="max-width:440px" id="auth-modal-content"></div>
   </div>
 
+  <!-- Dev Feature Flags & Live A/B Experiments Lab Modal -->
+  <div id="dev-lab-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dev-lab-title" onclick="if(event.target===this)closeDevLabModal()">
+    <div class="modal-card" style="max-width:620px" id="dev-lab-content"></div>
+  </div>
+
   <!-- Non-Blurred Spotlight Highlight + Scroll-Locked Compact Guided Tour Popover -->
   <div id="tour-blocker" class="tour-blocker hidden" aria-hidden="true"></div>
   <div id="tour-spotlight" class="tour-spotlight hidden" aria-hidden="true"></div>
@@ -252,8 +260,11 @@
         </div>
       </div>
       <div class="cad-btn-row">
-        <button id="cad-btn-explode" class="cad-ctrl-btn active" data-tooltip="Smoothly animate between assembled and exploded view">💥 Explode View</button>
-        <button id="cad-btn-xray" class="cad-ctrl-btn" data-tooltip="Make outer PLA shell translucent to see inside assembled feeder">👁️ X-Ray Shell</button>
+        <button id="cad-btn-blueprint" class="cad-ctrl-btn" data-tooltip="Switch between 3D-printed Bambu P2S Studio Render and CAD Assembly Blueprint Drawing">📐 Blueprint</button>
+        <button id="cad-btn-explode" class="cad-ctrl-btn active" data-tooltip="Smoothly animate between assembled and exploded view">💥 Explode</button>
+        <button id="cad-btn-cutaway" class="cad-ctrl-btn" data-tooltip="Cut away outer PLA shells to inspect internal 38° ramp, air gap & electronics">✂️ Cutaway</button>
+        <button id="cad-btn-xray" class="cad-ctrl-btn" data-tooltip="Make outer PLA shell translucent to see inside assembled feeder">👁️ X-Ray</button>
+        <button id="cad-btn-bird" class="cad-ctrl-btn active" data-tooltip="Show or hide the 3D perched Northern Cardinal at the 220 mm focal point">🐦 Bird</button>
         <button id="cad-btn-pins" class="cad-ctrl-btn active" data-tooltip="Show or hide floating 3D part ID callouts">🏷️ Labels</button>
         <button id="cad-btn-spin" class="cad-ctrl-btn" data-tooltip="Toggle smooth turntable auto-rotation">🔄 Spin</button>
         <button id="cad-btn-reset" class="cad-ctrl-btn" data-tooltip="Reset camera angle and clear selection">⌖ Reset</button>
@@ -279,7 +290,13 @@
         <input id="cad-explode-slider" type="range" min="0" max="100" value="0" aria-label="Explode assembly amount">
         <span>Exploded</span>
       </div>
-      <span style="font-size:12px;color:#8EA9A1">33 modeled parts · PLA · PLA-CF · TPU 95A · Acrylic · Electronics · 30× M3 Stainless &amp; Brass Inserts</span>
+      <div class="cad-cam-row" aria-label="Orthographic camera presets">
+        <button class="cad-cam-btn" data-cam-preset="iso">Iso</button>
+        <button class="cad-cam-btn" data-cam-preset="front">Front</button>
+        <button class="cad-cam-btn" data-cam-preset="side">Side</button>
+        <button class="cad-cam-btn" data-cam-preset="rear">Rear</button>
+      </div>
+      <span style="font-size:12px;color:#8EA9A1">34 modeled parts · 0.20 mm Bambu P2S FDM Textures · PLA · PLA-CF · TPU 95A · Electronics</span>
     </div>
   </section>
 
