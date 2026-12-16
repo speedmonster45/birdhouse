@@ -9,7 +9,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "1.5.0"
+    MARKETING_VERSION: "1.5.1"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: "5ZHTR8ZY48"
     CODE_SIGN_STYLE: Automatic
@@ -36,9 +36,9 @@ targets:
       path: AvianLens/Info.plist
       properties:
         CFBundleDisplayName: AvianLens S3
-        CFBundleShortVersionString: "1.5.0"
+        CFBundleShortVersionString: "1.5.1"
         CFBundleVersion: "1"
-        AvianLensReleaseTag: "1.5.0-b1"
+        AvianLensReleaseTag: "1.5.1-b1"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: AccentColor

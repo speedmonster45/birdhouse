@@ -402,6 +402,34 @@ final class AuthManager: NSObject, ObservableObject {
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         _ = try? await URLSession.shared.data(for: req)
     }
+
+    /// GDPR Art. 20: Export signed-in user's synced account data, preferences, and Life List as JSON.
+    func exportAccountDataJSON() async -> String? {
+        guard let token = sessionToken, !token.isEmpty,
+              let url = URL(string: "\(accountServerURL)/api/v1/user/export") else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// GDPR Art. 17 & Apple App Store Guideline 5.1.1(v): Permanently delete account & synced data.
+    func deleteAccountPermanently() async -> Bool {
+        guard let token = sessionToken, !token.isEmpty,
+              let url = URL(string: "\(accountServerURL)/api/v1/user/account") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "DELETE"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            return false
+        }
+        await signOut()
+        return true
+    }
 }
 
 extension AuthManager: ASWebAuthenticationPresentationContextProviding {

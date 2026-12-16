@@ -19,6 +19,7 @@ struct FeederSettingsView: View {
     @State private var showABMetricsSheet = false
     @State private var abSummary: ExperimentsSummaryPayload?
     @State private var loadingABSummary = false
+    @State private var showLegalSheet = false
 
     var body: some View {
         let p = theme.palette
@@ -679,6 +680,41 @@ struct FeederSettingsView: View {
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(hex: 0x7C3AED).opacity(0.45), lineWidth: 1.2))
                     .clipShape(RoundedRectangle(cornerRadius: 16))
                 }
+
+                // 5. Privacy, GDPR, Security & Legal Disclaimers Card (Always visible in Prod & Dev!)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Privacy, Security & Legal")
+                                .font(SanctuaryFont.serif(18, weight: .bold))
+                                .foregroundColor(p.ink)
+                            Text("GDPR & CCPA data rights, LAN-only security, AI/wildlife disclaimers, data export & account deletion.")
+                                .font(.system(size: 12))
+                                .foregroundColor(p.inkSoft)
+                        }
+                        Spacer()
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.system(size: 22))
+                            .foregroundColor(p.sageInk)
+                    }
+
+                    Button {
+                        showLegalSheet = true
+                    } label: {
+                        Label("View Privacy, Security & Legal (\(AppVersion.displayLabel))", systemImage: "doc.text.magnifyingglass")
+                            .font(.system(size: 13, weight: .bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(p.surfaceAlt)
+                            .foregroundColor(p.ink)
+                            .overlay(RoundedRectangle(cornerRadius: 11).stroke(p.border, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 11))
+                    }
+                }
+                .padding(16)
+                .background(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(p.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
             }
             .padding(14)
         }
@@ -691,6 +727,9 @@ struct FeederSettingsView: View {
         }
         .sheet(isPresented: $showABMetricsSheet) {
             abMetricsSheet(palette: p)
+        }
+        .sheet(isPresented: $showLegalSheet) {
+            LegalPrivacySheet()
         }
     }
 

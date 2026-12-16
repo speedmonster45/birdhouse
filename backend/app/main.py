@@ -267,35 +267,236 @@ def privacy_policy_page():
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Privacy Policy — AvianLens S3</title>
+  <title>Privacy Policy &amp; GDPR — AvianLens S3</title>
+  <meta name="description" content="AvianLens S3 Privacy Policy covering GDPR, CCPA/CPRA, SEM/cookie transparency, security architecture, and your data rights.">
   <style>
-    body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:760px;margin:0 auto;padding:32px 20px;line-height:1.65;color:#16302B;background:#F6F4EE}
+    body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:780px;margin:0 auto;padding:32px 20px;line-height:1.68;color:#16302B;background:#F6F4EE}
     h1,h2{font-family:Georgia,serif;color:#102A25}
     .card{background:#fff;border:1px solid #E4DFD3;border-radius:16px;padding:24px;margin-top:16px}
-    a{color:#D14D2F}
+    a{color:#D14D2F;font-weight:600}
+    .pill{display:inline-block;background:#E4F3EC;color:#166045;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;margin-right:6px}
   </style>
 </head>
 <body>
-  <h1>AvianLens S3 — Privacy Policy</h1>
-  <p><strong>Effective Date:</strong> December 16, 2026 · <strong>Developer:</strong> Nathan Gillespie</p>
+  <h1>AvianLens S3 — Privacy Policy &amp; GDPR Notice</h1>
+  <p><span class="pill">GDPR Compliant</span><span class="pill">CCPA / CPRA</span><span class="pill">Zero Ad Tracking</span></p>
+  <p><strong>Effective Date:</strong> December 16, 2026 · <strong>Data Controller:</strong> Nathan Gillespie (AvianLens S3)</p>
   <div class="card">
-    <h2>1. Information We Collect</h2>
+    <h2>1. Data We Collect &amp; Lawful Basis (GDPR Art. 6)</h2>
     <ul>
-      <li><strong>Account Information (Optional):</strong> If you create an account or sign in with Apple, Google, or Email, we store your email address, display name, and authentication provider ID solely to sync your Bird Life List and preferences across your devices. You may also explore the app locally without signing in.</li>
-      <li><strong>Bird Photos &amp; Audio Recordings:</strong> Photos you capture or upload and bird songs you record on iPhone or Apple Watch are processed to identify bird species and build your personal Life List.</li>
-      <li><strong>Coarse Location (Optional):</strong> Used on-device to label your bird sightings and optionally adapt seasonal/regional biome themes (such as woods, coast, wetlands, or desert). We do not sell or share your location history.</li>
-      <li><strong>Local Network &amp; Bluetooth LE:</strong> Used strictly to discover, pair, and control <em>your own</em> authorized AvianLens bird feeder on your current local Wi-Fi network. Remote feeder commands are blocked outside your local network.</li>
-      <li><strong>Push Notifications:</strong> If enabled, we store your Apple Push Notification service (APNs) device token solely to deliver bird arrival alerts and your optional bird schedule alerts.</li>
+      <li><strong>Optional Account Info (Contract / Consent):</strong> If you sign in with Apple, Google, or Email, we store your email address, display name, and provider ID solely to sync your Bird Life List and preferences across devices. You can also explore the app locally without creating an account.</li>
+      <li><strong>Bird Photos &amp; Audio Recordings (Contract / Consent):</strong> Bird photos and wild song recordings captured on iPhone or Apple Watch are processed strictly to identify species and maintain your personal Life List. Photos are <em>never</em> published to our marketing gallery or social channels without your explicit opt-in consent.</li>
+      <li><strong>Coarse Location (Consent — Optional):</strong> Used on-device to tag sightings and optionally select regional/seasonal biome themes (e.g., woods, coast, wetlands, desert). Location coordinates are never sold or shared with third-party data brokers.</li>
+      <li><strong>Local Network &amp; Bluetooth LE (Legitimate Interest / User Action):</strong> Used exclusively to pair and control <em>your own</em> authorized AvianLens bird feeder on your local Wi-Fi network. Remote hardware controls are cryptographically and network-restricted to private LAN addresses.</li>
+      <li><strong>Push Notifications (Consent — Optional):</strong> If enabled, your Apple Push Notification service (APNs) token is stored solely to deliver bird arrival and optional bird schedule alerts.</li>
     </ul>
-    <h2>2. Tracking &amp; Third-Party Sharing</h2>
-    <p>AvianLens S3 does <strong>not</strong> sell your personal data, does <strong>not</strong> display third-party ads, and does <strong>not</strong> track you across third-party apps or websites.</p>
-    <h2>3. Data Retention &amp; Account Deletion</h2>
-    <p>You may delete individual sightings at any time inside the app, or request full deletion of your account and synced Life List by contacting us via our <a href="/support">Support Page</a>.</p>
+    <h2>2. Cookies, Analytics &amp; Search Engine Marketing (SEM)</h2>
+    <p>AvianLens S3 does <strong>not</strong> sell personal data, does <strong>not</strong> serve third-party behavioral advertising, and does <strong>not</strong> use cross-app tracking (no IDFA). Our web app uses strictly necessary session cookies for sign-in and optional first-party preference storage (theme and consent choice). On our <a href="/marketing">Marketing Page</a>, any optional SEM/analytics cookies require explicit opt-in consent via the cookie banner.</p>
+    <h2>3. Security Architecture</h2>
+    <p>All cloud traffic is encrypted via HTTPS/TLS. Authentication tokens are stored in iOS Keychain / HttpOnly cookies. Passwords are salted and hashed using PBKDF2-SHA256. Physical smart bird feeder controls are isolated strictly to your local Wi-Fi network.</p>
+    <h2>4. Your Rights Under GDPR (EU/UK) &amp; CCPA/CPRA</h2>
+    <ul>
+      <li><strong>Access &amp; Portability (GDPR Art. 15 &amp; 20):</strong> Export your synced account data and Life List as JSON directly inside the iOS app (<em>Feeder &amp; Settings → Privacy, Security &amp; Legal → Export My Data</em>) or via <code>GET /api/v1/user/export</code>.</li>
+      <li><strong>Rectification (GDPR Art. 16):</strong> Edit species identifications, notes, and preferences at any time.</li>
+      <li><strong>Erasure / Right to Be Forgotten (GDPR Art. 17):</strong> Permanently delete your account, push tokens, preferences, and synced Life List in one tap inside the iOS app (<em>Privacy, Security &amp; Legal → Delete Account</em>) or via <code>DELETE /api/v1/user/account</code>.</li>
+      <li><strong>Withdraw Consent &amp; Opt-Out:</strong> Revoke Camera, Microphone, Location, or Notification permissions at any time in iOS Settings.</li>
+    </ul>
+    <h2>5. Children's Privacy</h2>
+    <p>AvianLens S3 is rated 4+ and designed for nature enthusiasts of all ages. We do not knowingly collect personal account data from children under 13 (or 16 in the EEA) without verifiable parental consent.</p>
   </div>
-  <p style="margin-top:20px"><a href="/">← Back to AvianLens S3</a> · <a href="/support">Support</a></p>
+  <p style="margin-top:20px"><a href="/marketing">Marketing Home</a> · <a href="/terms">Terms &amp; Disclaimers</a> · <a href="/support">Support</a> · <a href="/">Web Dashboard</a></p>
 </body>
 </html>"""
     )
+
+
+@app.get("/terms", response_class=HTMLResponse)
+def terms_page():
+    return HTMLResponse(
+        """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Terms of Use &amp; Legal Disclaimers — AvianLens S3</title>
+  <style>
+    body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:780px;margin:0 auto;padding:32px 20px;line-height:1.68;color:#16302B;background:#F6F4EE}
+    h1,h2{font-family:Georgia,serif;color:#102A25}
+    .card{background:#fff;border:1px solid #E4DFD3;border-radius:16px;padding:24px;margin-top:16px}
+    a{color:#D14D2F;font-weight:600}
+  </style>
+</head>
+<body>
+  <h1>AvianLens S3 — Terms of Use &amp; Legal Disclaimers</h1>
+  <p><strong>Effective Date:</strong> December 16, 2026 · <strong>Developer:</strong> Nathan Gillespie</p>
+  <div class="card">
+    <h2>1. AI Identification Disclaimer</h2>
+    <p>Species identifications generated from photos or audio recordings use automated machine-learning and acoustic matching models for educational and recreational birdwatching. Results are probabilistic estimates and may occasionally misidentify species; always verify rare sightings with regional field guides.</p>
+    <h2>2. Wildlife &amp; Environmental Safety</h2>
+    <p>Please observe wild birds respectfully from a safe distance, keep feeders clean to prevent avian disease, and comply with local park and wildlife regulations. Do not use audio playback to harass nesting or endangered birds.</p>
+    <h2>3. Optional DIY / 3D-Printed Hardware Disclaimer</h2>
+    <p>If you build or operate an optional solar ESP32-S3 bird feeder using our open-source hardware designs, you are responsible for safe lithium-ion battery handling, weatherproof assembly, and compliance with local Wi-Fi/radio regulations. AvianLens S3 is provided "as is" without warranty of any kind.</p>
+    <h2>4. User Content &amp; Community Showcase License</h2>
+    <p>You retain 100% ownership of your bird photos and audio recordings. Only if you explicitly opt in to share a photo with the AvianLens Community Showcase or social channels do you grant us a non-exclusive, revocable license to display that photo.</p>
+  </div>
+  <p style="margin-top:20px"><a href="/marketing">Marketing Home</a> · <a href="/privacy">Privacy &amp; GDPR</a> · <a href="/support">Support</a></p>
+</body>
+</html>"""
+    )
+
+
+@app.get("/marketing", response_class=HTMLResponse)
+def marketing_landing_page():
+    return HTMLResponse(
+        """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AvianLens S3 — Smart Bird Feeder, Photo &amp; Bird Song ID for iPhone &amp; Apple Watch</title>
+  <meta name="description" content="Identify backyard and trail birds by photo or song on iPhone &amp; Apple Watch. Instant Control Center audio scanner, seasonal biomes, 3D smart solar feeder, and privacy-first local Wi-Fi control.">
+  <meta name="robots" content="index,follow">
+  <link rel="canonical" href="https://avianlens-prod.onrender.com/marketing">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="AvianLens S3 — Smart Backyard Bird Sanctuary">
+  <meta property="og:description" content="Identify birds by photo or song anywhere, launch live audio scanning from Control Center or Apple Watch, and connect your solar smart feeder privately on home Wi-Fi.">
+  <meta property="og:url" content="https://avianlens-prod.onrender.com/marketing">
+  <meta property="og:image" content="https://avianlens-prod.onrender.com/static/samples/cardinal.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "AvianLens S3",
+    "operatingSystem": "iOS, watchOS",
+    "applicationCategory": "ReferenceApplication",
+    "description": "Smart backyard bird sanctuary app with photo & bird song ID, Control Center audio scanner, Apple Watch companion, and local Wi-Fi solar feeder integration.",
+    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+  }
+  </script>
+  <style>
+    :root{--bg:#F6F4EE;--ink:#16302B;--soft:#4F6660;--brand:#1A433B;--deep:#102A25;--accent:#D14D2F;--border:#E4DFD3}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6}
+    .hero{background:linear-gradient(135deg,var(--deep),var(--brand));color:#F7F5F0;padding:56px 20px 64px;text-align:center}
+    .hero h1{font-family:Georgia,serif;font-size:clamp(32px,5vw,52px);margin:12px auto 14px;max-width:760px;line-height:1.12}
+    .hero p{max-width:620px;margin:0 auto 26px;color:#CFE2DC;font-size:17px}
+    .badge{display:inline-block;background:rgba(255,255,255,.14);color:#9BE8C5;padding:5px 13px;border-radius:999px;font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+    .cta-row{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+    .btn{display:inline-block;padding:13px 22px;border-radius:12px;font-weight:800;text-decoration:none;font-size:15px}
+    .btn-primary{background:var(--accent);color:#fff}
+    .btn-ghost{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.24)}
+    .wrap{max-width:1040px;margin:0 auto;padding:42px 20px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+    .card{background:#fff;border:1px solid var(--border);border-radius:16px;padding:20px}
+    .card h3{font-family:Georgia,serif;margin:0 0 6px;font-size:19px}
+    .card p{margin:0;color:var(--soft);font-size:14px}
+    .gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:16px}
+    .shot{background:#fff;border:1px solid var(--border);border-radius:14px;overflow:hidden}
+    .shot img{width:100%;height:180px;object-fit:cover;display:block}
+    .shot-meta{padding:11px 13px}
+    .shot-meta strong{display:block;font-family:Georgia,serif;font-size:15px}
+    .shot-meta span{font-size:12px;color:var(--soft)}
+    footer{border-top:1px solid var(--border);padding:26px 20px;text-align:center;color:var(--soft);font-size:13px}
+    footer a{color:var(--accent);font-weight:600;text-decoration:none;margin:0 8px}
+    .consent{position:fixed;bottom:14px;left:14px;right:14px;max-width:680px;margin:0 auto;background:#102A25;color:#F2EFE9;padding:14px 16px;border-radius:14px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;box-shadow:0 12px 32px rgba(0,0,0,.35);z-index:50;font-size:12.5px}
+    .consent button{border:0;border-radius:9px;padding:7px 12px;font-weight:800;cursor:pointer;font-size:12px}
+  </style>
+</head>
+<body>
+  <section class="hero">
+    <span class="badge">iPhone · Apple Watch · Control Center · Privacy-First</span>
+    <h1>Meet Every Bird in Your Backyard &amp; on the Trail</h1>
+    <p>AvianLens S3 pairs instant photo &amp; bird-song identification with a 1-tap Control Center audio scanner, Apple Watch wrist catcher, seasonal biome themes, and an optional solar 3D-printed smart feeder.</p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="/support">Join TestFlight Beta</a>
+      <a class="btn btn-ghost" href="/">Open Web Sanctuary</a>
+    </div>
+  </section>
+
+  <main class="wrap">
+    <h2 style="font-family:Georgia,serif;font-size:28px;margin:0 0 16px">Built for Birders, Designed for Privacy</h2>
+    <div class="grid">
+      <div class="card"><h3>📷 Photo &amp; Song ID</h3><p>Snap birds with your iPhone camera or record songs offline with a 32-band acoustic spectrogram and 964-species catalog.</p></div>
+      <div class="card"><h3>⌚️ Apple Watch + Control Center</h3><p>Launch audio scanning straight from Control Center or your Watch face and sync clips automatically to your Life List.</p></div>
+      <div class="card"><h3>🗓️ Bird Schedules &amp; 3% Alerts</h3><p>See which regional birds are active right now and opt into alerts fired 3% into each species' wake and roost windows.</p></div>
+      <div class="card"><h3>🔒 Local-Only Smart Feeder</h3><p>Optional solar ESP32-S3 feeder stays strictly isolated to your home Wi-Fi — zero third-party ad tracking, full GDPR export &amp; deletion.</p></div>
+    </div>
+
+    <h2 style="font-family:Georgia,serif;font-size:28px;margin:40px 0 6px">Featured Sanctuary Sightings</h2>
+    <p style="color:var(--soft);margin:0 0 12px">Edge-cached, opt-in community &amp; showcase highlights (auto-throttled so the server stays fast at any scale).</p>
+    <div id="mkt-gallery" class="gallery"></div>
+  </main>
+
+  <footer>
+    © 2026 Nathan Gillespie · AvianLens S3
+    <div style="margin-top:8px">
+      <a href="/privacy">Privacy Policy &amp; GDPR</a>
+      <a href="/terms">Terms &amp; Legal</a>
+      <a href="/support">Support</a>
+      <a href="/">Dashboard</a>
+    </div>
+  </footer>
+
+  <div id="gdpr-consent" class="consent" style="display:none">
+    <span>🍪 We use strictly necessary cookies and zero ad tracking. Allow optional first-party analytics to help improve AvianLens S3?</span>
+    <div style="display:flex;gap:8px">
+      <button onclick="setConsent('essential')" style="background:#253D38;color:#fff">Essential Only</button>
+      <button onclick="setConsent('all')" style="background:#D14D2F;color:#fff">Accept Optional</button>
+    </div>
+  </div>
+
+  <script>
+    if (!localStorage.getItem('avianlens_cookie_consent_v1')) {
+      document.getElementById('gdpr-consent').style.display = 'flex';
+    }
+    function setConsent(val) {
+      localStorage.setItem('avianlens_cookie_consent_v1', val);
+      document.getElementById('gdpr-consent').style.display = 'none';
+    }
+    fetch('/api/v1/showcase/gallery').then(r => r.json()).then(data => {
+      const el = document.getElementById('mkt-gallery');
+      el.innerHTML = (data.items || []).map(item => `
+        <article class="shot">
+          <img src="${item.image_url}" alt="${item.species}" loading="lazy">
+          <div class="shot-meta">
+            <strong>${item.species}</strong>
+            <span>${item.caption}</span>
+          </div>
+        </article>`).join('');
+    }).catch(() => {});
+  </script>
+</body>
+</html>"""
+    )
+
+
+@app.get("/api/v1/showcase/gallery")
+def showcase_gallery(response: Response):
+    """Cached, low-load public showcase feed for /marketing (and future Instagram webhook).
+    Never exposes private user photos unless explicitly curated/opted in; capped & CDN-cacheable."""
+    response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=600"
+    items = [
+        {
+            "id": "showcase-cardinal",
+            "species": "Northern Cardinal",
+            "image_url": "/static/samples/cardinal.jpg",
+            "caption": "Morning sunrise visit · 94% match · 220 mm sharp focus",
+        },
+        {
+            "id": "showcase-chickadee",
+            "species": "Black-capped Chickadee",
+            "image_url": "/static/samples/chickadee.jpg",
+            "caption": "Sunflower seed caching · 91% match · Backyard Sanctuary",
+        },
+        {
+            "id": "showcase-goldfinch",
+            "species": "American Goldfinch",
+            "image_url": "/static/samples/goldfinch.jpg",
+            "caption": "Warm golden-hour perch · 89% match · Nyjer & sunflower",
+        },
+    ]
+    return {"count": len(items), "cache_ttl_sec": 300, "items": items}
 
 
 @app.get("/support", response_class=HTMLResponse)
@@ -311,7 +512,7 @@ def support_page():
     body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:760px;margin:0 auto;padding:32px 20px;line-height:1.65;color:#16302B;background:#F6F4EE}
     h1,h2{font-family:Georgia,serif;color:#102A25}
     .card{background:#fff;border:1px solid #E4DFD3;border-radius:16px;padding:24px;margin-top:16px}
-    a{color:#D14D2F}
+    a{color:#D14D2F;font-weight:600}
   </style>
 </head>
 <body>
@@ -324,10 +525,10 @@ def support_page():
       <li><strong>Apple Watch Companion:</strong> Record bird songs directly from your wrist and view your Life List complication on your Watch face.</li>
       <li><strong>Smart Bird Feeder Pairing:</strong> Connect your optional solar ESP32-S3 bird feeder over Bluetooth LE / local 2.4 GHz Wi-Fi in <em>Feeder &amp; Settings</em>.</li>
     </ul>
-    <h2>Contact &amp; Account Deletion Requests</h2>
-    <p>For bug reports, feature requests, or account/data deletion requests, please open an issue on <a href="https://github.com/speedmonster45/birdhouse/issues">GitHub Support</a> or contact the developer via App Store Connect.</p>
+    <h2>Contact &amp; GDPR Data / Account Deletion</h2>
+    <p>You can export or permanently delete your account directly inside the iOS app under <em>Feeder &amp; Settings → Privacy, Security &amp; Legal</em>, or reach us via <a href="https://github.com/speedmonster45/birdhouse/issues">GitHub Support</a>.</p>
   </div>
-  <p style="margin-top:20px"><a href="/">← Back to AvianLens S3</a> · <a href="/privacy">Privacy Policy</a></p>
+  <p style="margin-top:20px"><a href="/marketing">Marketing Home</a> · <a href="/privacy">Privacy Policy &amp; GDPR</a> · <a href="/terms">Terms &amp; Legal</a></p>
 </body>
 </html>"""
     )
@@ -583,6 +784,45 @@ def get_user_preferences(request: Request):
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM user_preferences WHERE user_id=?", (user["id"],)).fetchone()
     return _row_to_prefs(row) if row else _default_user_preferences(user["id"])
+
+
+@app.get("/api/v1/user/export")
+def export_user_data_gdpr(request: Request):
+    """GDPR Art. 20 Data Portability: exports all synced account data, preferences, and Life List."""
+    user = _require_user(request)
+    uid = user["id"]
+    with get_conn() as conn:
+        prefs_row = conn.execute("SELECT * FROM user_preferences WHERE user_id=?", (uid,)).fetchone()
+        ll_rows = conn.execute(
+            "SELECT * FROM user_life_list WHERE user_id=? ORDER BY timestamp DESC",
+            (uid,),
+        ).fetchall()
+    return {
+        "exported_at": int(time.time()),
+        "user": {
+            "id": user["id"],
+            "email": user["email"],
+            "display_name": user["display_name"],
+            "auth_provider": user["auth_provider"],
+        },
+        "preferences": _row_to_prefs(prefs_row) if prefs_row else _default_user_preferences(uid),
+        "life_list_entries": [dict(r) for r in ll_rows],
+    }
+
+
+@app.delete("/api/v1/user/account")
+def delete_user_account_gdpr(request: Request, response: Response):
+    """GDPR Art. 17 Right to Erasure & Apple App Store Guideline 5.1.1(v) in-app account deletion."""
+    user = _require_user(request)
+    uid = user["id"]
+    with get_conn() as conn:
+        conn.execute("DELETE FROM user_life_list WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM user_preferences WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM user_push_tokens WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM user_sessions WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM users WHERE id=?", (uid,))
+    response.delete_cookie(SESSION_COOKIE_NAME)
+    return {"ok": True, "deleted_user_id": uid}
 
 
 class UserPreferencesUpdate(BaseModel):

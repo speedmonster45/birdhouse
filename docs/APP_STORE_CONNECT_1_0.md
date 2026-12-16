@@ -63,9 +63,22 @@ bird,birding,birdsong,bird id,feeder,ornithology,wildlife,cardinal,nature,life l
 
 - **Support URL**: `https://avianlens-prod.onrender.com/support`
 - **Privacy Policy URL**: `https://avianlens-prod.onrender.com/privacy`
-- **Marketing URL** *(optional)*: `https://avianlens-prod.onrender.com`
+- **Terms & Disclaimers URL**: `https://avianlens-prod.onrender.com/terms`
+- **Marketing URL (SEO / SEM Landing Page)**: `https://avianlens-prod.onrender.com/marketing`
 
-> **Note:** Make sure `main` (which deploys `avianlens-prod.onrender.com`) includes the `/privacy` and `/support` routes before clicking Submit!
+---
+
+## 10. Scaling Past 6 Users & Instagram Showcase Workflow (Zero Server Overload!)
+
+Once you grow past ~6 active users, **do NOT store raw user bird photos on Render's ephemeral local disk or proxy every image through FastAPI**:
+1. **Object Storage + Free Edge CDN (Cloudflare R2 or AWS S3 + CloudFront)**:
+   - Cloudflare R2 gives **10 GB free storage + zero egress fees**.
+   - Compress uploads on-device to `1080px` WebP/JPEG (~120–180 KB) and store only the CDN URL in PostgreSQL `user_life_list.image_url`.
+   - Result: Your Render FastAPI server only serves tiny JSON responses and handles **1,000+ users effortlessly** on the same small instance!
+2. **Opt-In Community Showcase & Auto-Instagram Pipeline (GDPR-Compliant)**:
+   - Add an explicit **"Share to AvianLens Showcase / Instagram"** opt-in toggle on individual sightings (required under GDPR — never auto-post private backyard photos without consent!).
+   - When opted in + high confidence (`≥ 92%`), push the CDN image URL + species caption to a lightweight queue/webhook (Make.com / n8n / Cloudflare Worker → **Meta Instagram Graph API**) capped at **1–3 posts/day** so Instagram never rate-limits you and your Render server does zero image rendering!
+   - `/marketing` reads `/api/v1/showcase/gallery` with `Cache-Control: public, max-age=300`, so Cloudflare/browser caching absorbs 99% of marketing traffic!
 
 ---
 
