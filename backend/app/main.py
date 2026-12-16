@@ -259,6 +259,80 @@ def web_app_dashboard():
     return HTMLResponse(index_file.read_text(encoding="utf-8"))
 
 
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_policy_page():
+    return HTMLResponse(
+        """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Privacy Policy — AvianLens S3</title>
+  <style>
+    body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:760px;margin:0 auto;padding:32px 20px;line-height:1.65;color:#16302B;background:#F6F4EE}
+    h1,h2{font-family:Georgia,serif;color:#102A25}
+    .card{background:#fff;border:1px solid #E4DFD3;border-radius:16px;padding:24px;margin-top:16px}
+    a{color:#D14D2F}
+  </style>
+</head>
+<body>
+  <h1>AvianLens S3 — Privacy Policy</h1>
+  <p><strong>Effective Date:</strong> December 16, 2026 · <strong>Developer:</strong> Nathan Gillespie</p>
+  <div class="card">
+    <h2>1. Information We Collect</h2>
+    <ul>
+      <li><strong>Account Information (Optional):</strong> If you create an account or sign in with Apple, Google, or Email, we store your email address, display name, and authentication provider ID solely to sync your Bird Life List and preferences across your devices. You may also explore the app locally without signing in.</li>
+      <li><strong>Bird Photos &amp; Audio Recordings:</strong> Photos you capture or upload and bird songs you record on iPhone or Apple Watch are processed to identify bird species and build your personal Life List.</li>
+      <li><strong>Coarse Location (Optional):</strong> Used on-device to label your bird sightings and optionally adapt seasonal/regional biome themes (such as woods, coast, wetlands, or desert). We do not sell or share your location history.</li>
+      <li><strong>Local Network &amp; Bluetooth LE:</strong> Used strictly to discover, pair, and control <em>your own</em> authorized AvianLens bird feeder on your current local Wi-Fi network. Remote feeder commands are blocked outside your local network.</li>
+      <li><strong>Push Notifications:</strong> If enabled, we store your Apple Push Notification service (APNs) device token solely to deliver bird arrival alerts and your optional bird schedule alerts.</li>
+    </ul>
+    <h2>2. Tracking &amp; Third-Party Sharing</h2>
+    <p>AvianLens S3 does <strong>not</strong> sell your personal data, does <strong>not</strong> display third-party ads, and does <strong>not</strong> track you across third-party apps or websites.</p>
+    <h2>3. Data Retention &amp; Account Deletion</h2>
+    <p>You may delete individual sightings at any time inside the app, or request full deletion of your account and synced Life List by contacting us via our <a href="/support">Support Page</a>.</p>
+  </div>
+  <p style="margin-top:20px"><a href="/">← Back to AvianLens S3</a> · <a href="/support">Support</a></p>
+</body>
+</html>"""
+    )
+
+
+@app.get("/support", response_class=HTMLResponse)
+def support_page():
+    return HTMLResponse(
+        """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Support — AvianLens S3</title>
+  <style>
+    body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:760px;margin:0 auto;padding:32px 20px;line-height:1.65;color:#16302B;background:#F6F4EE}
+    h1,h2{font-family:Georgia,serif;color:#102A25}
+    .card{background:#fff;border:1px solid #E4DFD3;border-radius:16px;padding:24px;margin-top:16px}
+    a{color:#D14D2F}
+  </style>
+</head>
+<body>
+  <h1>AvianLens S3 — Support &amp; Help</h1>
+  <div class="card">
+    <h2>Getting Started</h2>
+    <ul>
+      <li><strong>No Hardware Required to Explore:</strong> Use your iPhone camera, photo library, or microphone (Bird Song Catcher) to identify birds anywhere and grow your Life List.</li>
+      <li><strong>Control Center Shortcut:</strong> Swipe down to Control Center → tap <strong>+</strong> → Add <strong>Catch Bird Song</strong> for 1-tap audio scanning.</li>
+      <li><strong>Apple Watch Companion:</strong> Record bird songs directly from your wrist and view your Life List complication on your Watch face.</li>
+      <li><strong>Smart Bird Feeder Pairing:</strong> Connect your optional solar ESP32-S3 bird feeder over Bluetooth LE / local 2.4 GHz Wi-Fi in <em>Feeder &amp; Settings</em>.</li>
+    </ul>
+    <h2>Contact &amp; Account Deletion Requests</h2>
+    <p>For bug reports, feature requests, or account/data deletion requests, please open an issue on <a href="https://github.com/speedmonster45/birdhouse/issues">GitHub Support</a> or contact the developer via App Store Connect.</p>
+  </div>
+  <p style="margin-top:20px"><a href="/">← Back to AvianLens S3</a> · <a href="/privacy">Privacy Policy</a></p>
+</body>
+</html>"""
+    )
+
+
 @app.get("/health")
 def health():
     return {
