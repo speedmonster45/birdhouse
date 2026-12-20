@@ -437,7 +437,7 @@ struct FeedView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("🧪 DEV A/B · VAR \(variant)")
+                Text(flags.isDevOrBetaBuild ? "🧪 DEV A/B · VAR \(variant)" : "ACTIVITY FORECAST")
                     .font(.system(size: 9.5, weight: .black))
                     .foregroundColor(p.accent)
                     .padding(.horizontal, 8)

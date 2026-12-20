@@ -31,5 +31,10 @@
 #define PIN_I2C_SDA      GPIO_NUM_5   // D4 - VL53L1X / VL53L0X SDA (pull-up to V_SENS_3V3)
 #define PIN_I2C_SCL      GPIO_NUM_6   // D5 - VL53L1X / VL53L0X SCL (pull-up to V_SENS_3V3)
 
-// D6 (GPIO43 / U0TXD) & D7 (GPIO44 / U0RXD) intentionally kept free for UART debug.
+// ============================================================================
+// 3. WIRED USB SERIAL ROUTED VIA XIAO HEADER PINS (HARDWARE UART0 / Serial0)
+// ============================================================================
+#define PIN_UART_TX      GPIO_NUM_43  // D6 - U0TXD -> External USB-UART adapter RXD
+#define PIN_UART_RX      GPIO_NUM_44  // D7 - U0RXD -> External USB-UART adapter TXD
+
 // D8-D10 (GPIO7,8,9) kept free for Sense onboard MicroSD SPI ring buffer.

@@ -41,6 +41,7 @@ struct AvianLensWatchMicWidget: Widget {
             let tokens = BiomeThemeRegistry.resolvedTokens(biome: entry.snapshot.biome, season: entry.snapshot.season, isNight: true)
             MicComplicationView(accent: Color(sharedHex: tokens.accent))
                 .widgetURL(URL(string: "avianlenswatch://listen"))
+                .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("Catch Bird Song")
         .description("One tap on your Watch face to start recording wild bird songs.")
@@ -80,6 +81,7 @@ struct AvianLensWatchStatsWidget: Widget {
         StaticConfiguration(kind: kind, provider: WatchComplicationProvider()) { entry in
             StatsComplicationView(entry: entry)
                 .widgetURL(URL(string: "avianlenswatch://listen"))
+                .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("Sanctuary Life List")
         .description("Shows your species count, latest spotted bird, and active Biome theme.")

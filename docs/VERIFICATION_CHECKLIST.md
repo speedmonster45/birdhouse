@@ -18,8 +18,9 @@ Sign off every pass criterion before moving to the next phase.
 
 ## Phase 2: BLE Provisioning, Cloud ML & OTA Integration
 - [ ] **Magnet Wakeup Test:** While feeder is in deep sleep, hold N52 magnet over reed switch for `3 s`; verify `EXT0` wake enters `AvianLens-XXXX` BLE advertising mode.
-- [ ] **BLE Provisioning:** Use Expo mobile app on a physical phone to pair, transmit PoP + 2.4 GHz SSID/password + API URL, and confirm ESP32 saves NVS and joins Wi-Fi.
-- [ ] **SoftAP Fallback:** Trigger BLE timeout (or double-swipe magnet) and confirm `AvianLens-Setup-XXXX` captive portal loads at `http://192.168.4.1`.
+- [ ] **BLE Provisioning:** Use the native iOS **AvianLens S3** app (`ios/`) on a physical iPhone to pair with `AvianLens-XXXX`, transmit PoP + 2.4 GHz SSID/password + HTTPS API URL, and confirm ESP32 saves NVS, emits `CONNECTED:<ip>`, and joins Wi-Fi.
+- [ ] **Concurrent SoftAP Provisioning:** While in provisioning mode (SoftAP runs concurrently with BLE — no timeout wait), join `AvianLens-Setup-XXXX` (`BIRD-2026`), open `http://192.168.4.1`, submit form, and verify HTTP 200 confirmation renders before reboot.
+- [ ] **Wired XIAO Header-Pin USB/UART Traffic (`D6`/`D7`):** Connect USB-to-UART adapter (`RXD <- D6/GPIO43`, `TXD -> D7/GPIO44`, `GND <-> GND`) at `115200 8N1`; send `PING` (`<<PONG:...>>`), `SNAP_USB` (`<<JPG_START:...>>...<<JPG_END>>`), and `PROV:{...}`.
 - [ ] **Backend Test Suite:** Run `cd backend && pytest` — verify all API tests pass.
 - [ ] **ML Benchmark (30 Images):** Submit 15 local bird photos, 5 squirrel photos, 5 empty perches, and 5 dark frames:
   - Bird top-1 accuracy `>= 90%`.

@@ -11,14 +11,11 @@ struct FeederSettingsView: View {
 
     @State private var cooldownText: String = "30"
     @State private var showManualPairAlert = false
-    @State private var newDeviceId = "feeder-02"
-    @State private var newDisplayName = "Patio Feeder"
+    @State private var newDeviceId = "feeder-01"
+    @State private var newDisplayName = "Backyard Feeder"
     @State private var newHubURL = "http://avianlens.local:8000"
-    @State private var newApiKey = "dev-feeder-key"
+    @State private var newApiKey = ""
     @State private var manualPairError: String?
-    @State private var showABMetricsSheet = false
-    @State private var abSummary: ExperimentsSummaryPayload?
-    @State private var loadingABSummary = false
     @State private var showLegalSheet = false
 
     var body: some View {
@@ -107,30 +104,39 @@ struct FeederSettingsView: View {
                             .font(.system(size: 10.5, weight: .bold))
                             .foregroundColor(p.inkSoft)
 
-                        ForEach(networkGuard.pairedFeeders) { feeder in
-                            let isSelected = feeder.id == networkGuard.activeFeeder?.id
-                            HStack(spacing: 10) {
-                                Button {
-                                    networkGuard.selectActiveFeeder(feeder)
-                                    Task { await store.refreshAll() }
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                            .foregroundColor(isSelected ? p.accent : p.inkSoft)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(feeder.displayName)
-                                                .font(.system(size: 14, weight: .bold))
-                                                .foregroundColor(p.ink)
-                                            Text("\(feeder.deviceId) • \(feeder.hubURL)")
-                                                .font(.system(size: 11.5))
-                                                .foregroundColor(p.inkSoft)
-                                                .lineLimit(1)
+                        if networkGuard.pairedFeeders.isEmpty {
+                            Text("No feeder paired yet. Tap Pair Feeder or Add Local below to connect an optional ESP32-S3 feeder on your home Wi-Fi.")
+                                .font(.system(size: 12))
+                                .foregroundColor(p.inkSoft)
+                                .padding(11)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(p.surfaceAlt)
+                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(p.border, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 11))
+                        } else {
+                            ForEach(networkGuard.pairedFeeders) { feeder in
+                                let isSelected = feeder.id == networkGuard.activeFeeder?.id
+                                HStack(spacing: 10) {
+                                    Button {
+                                        networkGuard.selectActiveFeeder(feeder)
+                                        Task { await store.refreshAll() }
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                                .foregroundColor(isSelected ? p.accent : p.inkSoft)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(feeder.displayName)
+                                                    .font(.system(size: 14, weight: .bold))
+                                                    .foregroundColor(p.ink)
+                                                Text("\(feeder.deviceId) • \(feeder.hubURL)")
+                                                    .font(.system(size: 11.5))
+                                                    .foregroundColor(p.inkSoft)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
                                         }
-                                        Spacer()
                                     }
-                                }
 
-                                if networkGuard.pairedFeeders.count > 1 {
                                     Button {
                                         networkGuard.removePairedFeeder(feeder)
                                     } label: {
@@ -138,12 +144,13 @@ struct FeederSettingsView: View {
                                             .font(.system(size: 13))
                                             .foregroundColor(p.accent)
                                     }
+                                    .accessibilityLabel("Remove \(feeder.displayName)")
                                 }
+                                .padding(11)
+                                .background(isSelected ? p.accent.opacity(0.10) : p.surfaceAlt)
+                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(isSelected ? p.accent : p.border, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 11))
                             }
-                            .padding(11)
-                            .background(isSelected ? p.accent.opacity(0.10) : p.surfaceAlt)
-                            .overlay(RoundedRectangle(cornerRadius: 11).stroke(isSelected ? p.accent : p.border, lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: 11))
                         }
                     }
 
@@ -191,7 +198,7 @@ struct FeederSettingsView: View {
                         .font(.system(size: 13))
                         .foregroundColor(p.inkSoft)
 
-                    telemetryRow("Active Device", networkGuard.activeDeviceId, palette: p)
+                    telemetryRow("Active Device", networkGuard.activeFeeder?.deviceId ?? "None Paired", palette: p)
                     telemetryRow("Connection", st.online ? "Online (Local Wi-Fi)" : (store.hubConnected ? "Deep Sleep / Bench" : "Hub Unreachable"), palette: p)
                     telemetryRow("Battery", st.batteryMv > 0 ? "\(st.batteryPct)% (\(st.batteryMv) mV)" : "USB-C / Waiting", palette: p)
                     telemetryRow("Wi-Fi Signal", st.rssi != 0 ? "\(st.rssi) dBm" : "Direct / Standby", palette: p)
@@ -530,7 +537,7 @@ struct FeederSettingsView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16))
                 .shadow(color: p.shadowColor, radius: 10, x: 0, y: 4)
 
-                // 3.6. Seasonal & NC/MN/Biome Themes + Apple Watch Companion Panel (Dev-Gated!)
+                // 3.6. Seasonal & Location Biome Themes + Apple Watch Companion Panel
                 if flags.devBiomeThemes || flags.devWatchStyles {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
@@ -641,20 +648,21 @@ struct FeederSettingsView: View {
                     .shadow(color: p.shadowColor, radius: 10, x: 0, y: 4)
                 }
 
-                // 4. Compact Launcher for Dedicated A/B Testing & Feature Flags Switchboard (Dev & TestFlight Beta only)
-                if flags.isDevOrBetaBuild {
+                #if DEBUG
+                // 4. Compact Launcher for Dedicated A/B Testing & Feature Flags Switchboard (Xcode Debug only)
+                if flags.isDevOrBetaBuild && flags.devABSwitchboard {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("A/B Testing & Feature Flags")
                                     .font(SanctuaryFont.serif(18, weight: .bold))
                                     .foregroundColor(p.ink)
-                                Text("Flip A/B variants, toggle Dev/Beta flags, and inspect live metrics in a dedicated view (also 1 tap from 🧪 in the top bar).")
+                                Text("Flip A/B variants, toggle Dev flags, and inspect live metrics in a dedicated view (also 1 tap from 🧪 in the top bar).")
                                     .font(.system(size: 12))
                                     .foregroundColor(p.inkSoft)
                             }
                             Spacer()
-                            Text(flags.isTestFlightBuild && !flags.isDebugAppBuild ? "TESTFLIGHT" : "DEV")
+                            Text("DEV")
                                 .font(.system(size: 10, weight: .heavy))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
@@ -680,6 +688,7 @@ struct FeederSettingsView: View {
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(hex: 0x7C3AED).opacity(0.45), lineWidth: 1.2))
                     .clipShape(RoundedRectangle(cornerRadius: 16))
                 }
+                #endif
 
                 // 5. Privacy, GDPR, Security & Legal Disclaimers Card (Always visible in Prod & Dev!)
                 VStack(alignment: .leading, spacing: 10) {
@@ -725,9 +734,6 @@ struct FeederSettingsView: View {
         .sheet(isPresented: $showManualPairAlert) {
             manualLocalPairSheet(palette: p)
         }
-        .sheet(isPresented: $showABMetricsSheet) {
-            abMetricsSheet(palette: p)
-        }
         .sheet(isPresented: $showLegalSheet) {
             LegalPrivacySheet()
         }
@@ -736,116 +742,6 @@ struct FeederSettingsView: View {
     private func formatHour(_ hr: Int) -> String {
         let h = hr % 12 == 0 ? 12 : hr % 12
         return "\(h):00 \(hr < 12 ? "AM" : "PM")"
-    }
-
-    private func devFlagToggle(_ label: String, key: String, value: Bool, palette p: SanctuaryPalette) -> some View {
-        Toggle(isOn: Binding(
-            get: { value },
-            set: { flags.setDevOverride(key, enabled: $0) }
-        )) {
-            Text(label)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(p.ink)
-        }
-        .tint(Color(hex: 0x7C3AED))
-    }
-
-    private func abVariantRow(
-        _ title: String,
-        key: String,
-        descA: String,
-        descB: String,
-        palette p: SanctuaryPalette
-    ) -> some View {
-        let current = flags.variant(for: key)
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(p.ink)
-                Text(current == "A" ? "A: \(descA)" : "B: \(descB)")
-                    .font(.system(size: 11.5))
-                    .foregroundColor(p.inkSoft)
-            }
-            Spacer()
-            Button {
-                flags.flipDevVariant(key)
-            } label: {
-                Text("Variant \(current)")
-                    .font(.system(size: 11.5, weight: .heavy))
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(current == "B" ? Color(hex: 0x7C3AED) : p.surfaceAlt)
-                    .foregroundColor(current == "B" ? .white : p.ink)
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: 0x7C3AED).opacity(0.5), lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(p.surfaceAlt.opacity(0.6))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-    }
-
-    private func abMetricsSheet(palette p: SanctuaryPalette) -> some View {
-        let keys = [
-            ("forecast_card_style", "Prime Birding Forecast"),
-            ("rarity_badge_style", "Species Rarity & XP"),
-            ("compare_layout", "Look-Alike Compare"),
-            ("cad_default_view", "3D CAD Default View"),
-            ("biome_theme_badge", "Biome Theme Header"),
-            ("watch_default_style", "Apple Watch Default Style"),
-            ("schedule_card_style", "Bird Schedule & 3% Alerts"),
-            ("confidence_display", "Confidence Badge"),
-            ("feed_layout", "Feed Layout")
-        ]
-        return NavigationStack {
-            List {
-                Section("Visitor & Session") {
-                    LabeledContent("Visitor ID", value: flags.visitorId)
-                    LabeledContent("Server Env", value: abSummary?.env ?? flags.serverEnv)
-                    if let total = abSummary?.totalEvents {
-                        LabeledContent("Backend Tracked Events", value: "\(total)")
-                    }
-                }
-                Section("Live A/B Breakdown") {
-                    if loadingABSummary {
-                        ProgressView("Fetching /api/v1/experiments/summary...")
-                    } else {
-                        ForEach(keys, id: \.0) { expKey, title in
-                            let serverBucket = abSummary?.experiments?[expKey]
-                            let aServer = serverBucket?["A"]?.events ?? 0
-                            let bServer = serverBucket?["B"]?.events ?? 0
-                            let aLocal = flags.localEventCounts["\(expKey):A"] ?? 0
-                            let bLocal = flags.localEventCounts["\(expKey):B"] ?? 0
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(title).font(.headline)
-                                    Spacer()
-                                    Text("Active: \(flags.variant(for: expKey))")
-                                        .font(.caption.bold())
-                                        .foregroundColor(Color(hex: 0x7C3AED))
-                                }
-                                Text("Variant A: \(aServer) server · \(aLocal) this session")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                Text("Variant B: \(bServer) server · \(bLocal) this session")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                            .padding(.vertical, 2)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Live A/B Metrics")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showABMetricsSheet = false }
-                }
-            }
-        }
     }
 
     private func telemetryRow(_ key: String, _ value: String, palette p: SanctuaryPalette) -> some View {
@@ -867,7 +763,7 @@ struct FeederSettingsView: View {
     private func manualLocalPairSheet(palette p: SanctuaryPalette) -> some View {
         NavigationStack {
             Form {
-                Section("Discovered on This Local Wi-Fi") {
+                Section {
                     ForEach(networkGuard.discoveredHubs) { hub in
                         Button {
                             newHubURL = hub.baseURL
@@ -884,6 +780,22 @@ struct FeederSettingsView: View {
                             }
                         }
                     }
+
+                    Button {
+                        networkGuard.startLocalDiscovery()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if networkGuard.isScanningLAN {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "bonjour")
+                            }
+                            Text(networkGuard.isScanningLAN ? "Scanning Local Wi-Fi..." : "Scan Local Network")
+                        }
+                    }
+                    .disabled(networkGuard.isScanningLAN)
+                } header: {
+                    Text("Discovered on This Local Wi-Fi")
                 }
 
                 Section("Authorize Specific Local Feeder") {

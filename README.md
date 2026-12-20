@@ -1,6 +1,6 @@
 # AvianLens S3 — Weatherproof Smart Bird Feeder
 
-Build-ready monorepo for a solar-powered, 3D-printed (Bambu Lab P2S), weatherproof smart bird feeder powered by a **Seeed Studio XIAO ESP32-S3 Sense**, dual-stage bird sensing (**AM312 PIR + VL53L1X/VL53L0X Time-of-Flight**), **Google SpeciesNet / AIY Birds V1** vision classification (+ optional Gemini 2.5 Flash field notes), **BLE + SoftAP Wi-Fi provisioning**, and an **Expo React Native** mobile app with rich push notifications.
+Build-ready monorepo for a solar-powered, 3D-printed (Bambu Lab P2S), weatherproof smart bird feeder powered by a **Seeed Studio XIAO ESP32-S3 Sense**, dual-stage bird sensing (**AM312 PIR + VL53L1X/VL53L0X Time-of-Flight**), **Google SpeciesNet / AIY Birds V1** vision classification (+ optional Gemini 2.5 Flash field notes), **BLE + SoftAP + XIAO `D6`/`D7` UART-pin provisioning**, and a native **SwiftUI iOS / watchOS** app (`ios/`) with rich push notifications.
 
 ## Repository Layout
 
@@ -11,7 +11,9 @@ Build-ready monorepo for a solar-powered, 3D-printed (Bambu Lab P2S), weatherpro
 | `firmware/` | Phase 1–2 (Edge) | PlatformIO project for XIAO ESP32-S3 Sense, custom 8 MB dual-OTA partitions, deep-sleep camera SCCB standby, load-switched ToF, BLE + SoftAP provisioning, OTA with rollback |
 | `backend/` | Phase 2 (Cloud/ML) | Dockerized FastAPI server, Google SpeciesNet / AIY Birds V1 LiteRT classifier, optional Gemini 2.5 Flash tie-breaker, dHash deduplication, rich push notifications, pytest suite |
 | `cad/` | Phase 3–4 (3D Print) | Modular parametric OpenSCAD model (`P1`–`P13` + tolerance coupon), batch STL exporter, Bambu Lab P2S print settings & weatherproofing guide |
-| `mobile/` | Phase 2 & 5 (App) | React Native (Expo) mobile app with BLE Wi-Fi Setup Wizard, Sightings Feed, Species Life List, Feeder Health & Remote Snapshot, and Manual ID Correction |
+| `ios/` | Primary App | Native SwiftUI iOS, Control Center, watchOS & Watch Widgets app (`AvianLens S3`) — see [docs/PROTOCOL_CONTRACT.md](docs/PROTOCOL_CONTRACT.md) |
+| `android/` | Companion (WIP) | Native Kotlin + Jetpack Compose companion app |
+| `mobile/` | Legacy Prototype | Deprecated Expo React Native v1.0.0 prototype (superseded by `ios/`) |
 
 ## Quickstart (Zero-Xcode & Low-Storage Mode — < 250 MB Local Disk)
 

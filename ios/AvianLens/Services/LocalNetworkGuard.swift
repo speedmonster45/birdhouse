@@ -45,31 +45,40 @@ final class LocalNetworkGuard: ObservableObject {
     }
 
     var activeHubURL: String {
-        activeFeeder?.hubURL ?? "http://avianlens.local:8000"
+        activeFeeder?.hubURL ?? ""
     }
 
     var activeDeviceId: String {
-        activeFeeder?.deviceId ?? "feeder-01"
+        activeFeeder?.deviceId ?? ""
     }
 
     var activeApiKey: String {
-        guard let f = activeFeeder else { return "dev-feeder-key" }
-        return KeychainHelper.read(for: f.id) ?? "dev-feeder-key"
+        guard let f = activeFeeder else { return "" }
+        return KeychainHelper.read(for: f.id) ?? ""
     }
 
     private let pathMonitor = NWPathMonitor()
     private let monitorQueue = DispatchQueue(label: "com.avianlens.netmonitor")
-    private var bonjourBrowser: NWBrowser?
+    private var bonjourBrowsers: [NWBrowser] = []
+    private var activeResolvers: [String: NWConnection] = [:]
+    private var discoveryStopTask: Task<Void, Never>?
 
     init() {
         loadPairedFeeders()
         startNetworkMonitor()
-        startLocalDiscovery()
+        // Intentionally do NOT call startLocalDiscovery() during init() so cold launch
+        // never triggers the iOS Local Network OS permission prompt unprompted.
     }
 
     deinit {
         pathMonitor.cancel()
-        bonjourBrowser?.cancel()
+        discoveryStopTask?.cancel()
+        for browser in bonjourBrowsers {
+            browser.cancel()
+        }
+        for connection in activeResolvers.values {
+            connection.cancel()
+        }
     }
 
     // MARK: - Strict Local-Network-Only Policy Validation
@@ -136,7 +145,7 @@ final class LocalNetworkGuard: ObservableObject {
             throw LocalNetworkError.deviceNotPaired(deviceId)
         }
 
-        let key = KeychainHelper.read(for: match.id) ?? "dev-feeder-key"
+        let key = KeychainHelper.read(for: match.id) ?? ""
         return (validURL, key)
     }
 
@@ -197,20 +206,16 @@ final class LocalNetworkGuard: ObservableObject {
            let decoded = try? JSONDecoder().decode([PairedFeeder].self, from: data) {
             self.pairedFeeders = decoded
         } else {
-            // Seed default local-network mDNS hub entry (strictly .local — never public WAN)
-            let defaultFeeder = PairedFeeder(
-                deviceId: "feeder-01",
-                displayName: "Backyard Feeder #1",
-                hubURL: "http://avianlens.local:8000",
-                pairedAt: Date(),
-                lastVerifiedLocalIP: "avianlens.local",
-                networkLabel: "Home Local Wi-Fi"
-            )
-            self.pairedFeeders = [defaultFeeder]
-            KeychainHelper.save("dev-feeder-key", for: defaultFeeder.id)
+            // Fresh installs start with no pre-seeded feeders so cold launch never polls
+            // a phantom `avianlens.local` hub or stores a hardcoded dev key.
+            self.pairedFeeders = []
         }
         let savedActive = UserDefaults.standard.string(forKey: Self.activeIdKey) ?? ""
-        self.activeFeederId = savedActive.isEmpty ? (pairedFeeders.first?.id ?? "") : savedActive
+        if pairedFeeders.contains(where: { $0.id == savedActive }) {
+            self.activeFeederId = savedActive
+        } else {
+            self.activeFeederId = pairedFeeders.first?.id ?? ""
+        }
     }
 
     private func persistPairedFeeders() {
@@ -247,47 +252,182 @@ final class LocalNetworkGuard: ObservableObject {
         pathMonitor.start(queue: monitorQueue)
     }
 
+    func stopLocalDiscovery() {
+        discoveryStopTask?.cancel()
+        discoveryStopTask = nil
+        for browser in bonjourBrowsers {
+            browser.cancel()
+        }
+        bonjourBrowsers.removeAll()
+        for connection in activeResolvers.values {
+            connection.cancel()
+        }
+        activeResolvers.removeAll()
+        isScanningLAN = false
+    }
+
     func startLocalDiscovery() {
-        bonjourBrowser?.cancel()
+        stopLocalDiscovery()
         isScanningLAN = true
         discoveredHubs = [
             DiscoveredLocalHub(id: "mdns-default", name: "AvianLens Home Hub (mDNS)", host: "avianlens.local", port: 8000)
         ]
 
-        let params = NWParameters()
-        params.includePeerToPeer = false
-        let browser = NWBrowser(for: .bonjour(type: "_http._tcp", domain: "local."), using: params)
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
-            var found: [DiscoveredLocalHub] = [
-                DiscoveredLocalHub(id: "mdns-default", name: "AvianLens Home Hub (mDNS)", host: "avianlens.local", port: 8000)
-            ]
-            for result in results {
-                if case let .service(name, _, _, _) = result.endpoint {
-                    let lower = name.lowercased()
-                    if lower.contains("avian") || lower.contains("bird") || lower.contains("feeder") {
-                        let safeHost = name.replacingOccurrences(of: " ", with: "-").lowercased() + ".local"
-                        let hub = DiscoveredLocalHub(id: "bonjour-\(name)", name: name, host: safeHost, port: 8000)
-                        if !found.contains(where: { $0.host == hub.host }) {
-                            found.append(hub)
+        // Browse both dedicated `_avianlens._tcp` and generic `_http._tcp` Bonjour services.
+        let serviceTypes: [(type: String, filterByName: Bool)] = [
+            ("_avianlens._tcp", false),
+            ("_http._tcp", true)
+        ]
+
+        for entry in serviceTypes {
+            let params = NWParameters()
+            params.includePeerToPeer = false
+            let browser = NWBrowser(for: .bonjour(type: entry.type, domain: "local."), using: params)
+            browser.browseResultsChangedHandler = { [weak self] results, _ in
+                guard let self else { return }
+                for result in results {
+                    guard case let .service(name, type, _, _) = result.endpoint else { continue }
+                    if entry.filterByName {
+                        let lower = name.lowercased()
+                        guard lower.contains("avian") || lower.contains("bird") || lower.contains("feeder") else {
+                            continue
+                        }
+                    }
+
+                    // Prefer explicit TXT host/port metadata when advertised; otherwise resolve
+                    // the real IPv4 host and port over Network.framework rather than guessing.
+                    if let txtHub = Self.hubFromTXTRecord(name: name, type: type, metadata: result.metadata) {
+                        Task { @MainActor in
+                            self.upsertDiscoveredHub(txtHub)
+                        }
+                    } else {
+                        let resolverKey = "\(type)|\(name)"
+                        Task { @MainActor in
+                            self.resolveBonjourService(key: resolverKey, name: name, type: type, endpoint: result.endpoint)
                         }
                     }
                 }
             }
-            Task { @MainActor in
-                self?.discoveredHubs = found
+            browser.stateUpdateHandler = { [weak self] state in
+                if case .failed = state {
+                    Task { @MainActor in
+                        self?.isScanningLAN = false
+                    }
+                }
             }
+            browser.start(queue: monitorQueue)
+            bonjourBrowsers.append(browser)
         }
-        browser.stateUpdateHandler = { [weak self] state in
-            if case .failed = state {
-                Task { @MainActor in self?.isScanningLAN = false }
-            }
-        }
-        browser.start(queue: monitorQueue)
-        self.bonjourBrowser = browser
 
-        Task {
+        discoveryStopTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 5_000_000_000)
-            self.isScanningLAN = false
+            guard !Task.isCancelled else { return }
+            self?.stopLocalDiscovery()
+        }
+    }
+
+    private func upsertDiscoveredHub(_ hub: DiscoveredLocalHub) {
+        guard Self.isLocalNetworkHost(hub.host) else { return }
+        if let idx = discoveredHubs.firstIndex(where: { $0.host.caseInsensitiveCompare(hub.host) == .orderedSame && $0.port == hub.port }) {
+            discoveredHubs[idx] = hub
+        } else {
+            discoveredHubs.append(hub)
+        }
+    }
+
+    private func resolveBonjourService(key: String, name: String, type: String, endpoint: NWEndpoint) {
+        guard activeResolvers[key] == nil else { return }
+
+        let tcpParams = NWParameters.tcp
+        tcpParams.includePeerToPeer = false
+        if let ipOptions = tcpParams.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options {
+            ipOptions.version = .v4
+        }
+
+        let connection = NWConnection(to: endpoint, using: tcpParams)
+        activeResolvers[key] = connection
+
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .ready:
+                if let remote = connection.currentPath?.remoteEndpoint,
+                   let resolved = Self.extractHostPort(from: remote) {
+                    let hub = DiscoveredLocalHub(
+                        id: "bonjour-\(type)-\(name)",
+                        name: name,
+                        host: resolved.host,
+                        port: resolved.port
+                    )
+                    Task { @MainActor in
+                        self?.upsertDiscoveredHub(hub)
+                        self?.finishResolver(key: key)
+                    }
+                } else {
+                    Task { @MainActor in
+                        self?.finishResolver(key: key)
+                    }
+                }
+            case .failed, .cancelled:
+                Task { @MainActor in
+                    self?.finishResolver(key: key)
+                }
+            default:
+                break
+            }
+        }
+        connection.start(queue: monitorQueue)
+
+        // Bound probe duration so unresponsive LAN services never linger
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            self?.finishResolver(key: key)
+        }
+    }
+
+    private func finishResolver(key: String) {
+        if let conn = activeResolvers.removeValue(forKey: key) {
+            conn.cancel()
+        }
+    }
+
+    nonisolated private static func hubFromTXTRecord(
+        name: String,
+        type: String,
+        metadata: NWBrowser.Result.Metadata
+    ) -> DiscoveredLocalHub? {
+        guard case let .bonjour(txt) = metadata else { return nil }
+        guard case let .string(rawHost)? = txt.getEntry(for: "host") else { return nil }
+        let cleanHost = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard isLocalNetworkHost(cleanHost) else { return nil }
+
+        var port = 8000
+        if case let .string(rawPort)? = txt.getEntry(for: "port"),
+           let parsed = Int(rawPort.trimmingCharacters(in: .whitespacesAndNewlines)),
+           (1...65535).contains(parsed) {
+            port = parsed
+        }
+        return DiscoveredLocalHub(id: "bonjour-\(type)-\(name)", name: name, host: cleanHost, port: port)
+    }
+
+    nonisolated private static func extractHostPort(from endpoint: NWEndpoint) -> (host: String, port: Int)? {
+        guard case let .hostPort(host, port) = endpoint else { return nil }
+        let portNum = Int(port.rawValue)
+        guard (1...65535).contains(portNum) else { return nil }
+
+        switch host {
+        case .ipv4(let addr):
+            let bytes = [UInt8](addr.rawValue)
+            guard bytes.count == 4 else { return nil }
+            let ip = "\(bytes[0]).\(bytes[1]).\(bytes[2]).\(bytes[3])"
+            return isLocalNetworkHost(ip) ? (ip, portNum) : nil
+        case .name(let hostname, _):
+            let clean = hostname.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            return isLocalNetworkHost(clean) ? (clean, portNum) : nil
+        case .ipv6:
+            return nil
+        @unknown default:
+            return nil
         }
     }
 }

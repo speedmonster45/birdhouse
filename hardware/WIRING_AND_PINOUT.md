@@ -4,6 +4,8 @@
 
 > **Why we replaced a 5V boost solar manager:** Continuously running a 5V/3A boost converter (such as Waveshare Solar Power Manager D's 5V output) burns **6–12 mA 24/7** (~200 mAh/day). Feeding `BQ24074 LOAD OUT` into an ultra-low-Iq **XC6220 3.3V / 1A LDO (`8 µA` Iq)** drops deep-sleep overhead by >20×.
 
+> **⚠️ HARDWARE ERRATA (`GPIO4 / PIN_VBAT_ADC` Over-Voltage Fix):** Do **NOT** gate the `100kΩ/100kΩ` VBAT divider on the low side (GND) with a single N-MOSFET! When `SENS_PWR_EN` is OFF in deep sleep, `BATT+` (`4.2 V`) pulls `GPIO4` up through the upper `100kΩ` resistor to `4.2 V`, exceeding the ESP32-S3 absolute maximum GPIO voltage (`VDD + 0.3 V = 3.6 V`) and forward-biasing the ESD clamp diode (~6 µA continuous leak). **Required fix:** Gate `BATT+` on the **high side** using a P-MOSFET (e.g., `SI2301` / `AO3401`) driven by an N-MOSFET (`2N7002`) from `D2 (GPIO3 / SENS_PWR_EN)`, OR feed the divider top from a switched high-side rail.
+
 ```text
 [ 6V 5W ETFE Solar Panel ] (Mounted on 12mm PLA-CF air-gap standoffs above white PLA roof)
          │  (+)   (-)  (25mm downward drip loop -> rear bottom TPU grommet)
@@ -17,14 +19,15 @@
                            │
         ┌──────────────────┴──────────────────────────────────────┐
         ▼                                                         ▼
-┌──────────────────────────────────┐        BATT+ ──[ 100kΩ 1% ]──┬──► XIAO D3 (GPIO4 / ADC)
-│  XC6220B331MR 3.3V / 1A LDO      │                              │
-│  (8 µA Iq, 150 mV dropout)       │                        [ 100kΩ 1% ] + [ 0.1µF Ceramic ]
+┌──────────────────────────────────┐        BATT+ ──[ High-Side P-MOSFET (SI2301) ]
+│  XC6220B331MR 3.3V / 1A LDO      │                 Gate pulled up to BATT+ (100kΩ),
+│  (8 µA Iq, 150 mV dropout)       │                 pulled LOW via 2N7002 N-MOSFET ◄── D2 (GPIO3)
 │  + 470 µF 6.3V Low-ESR Cap       │                              │
-│  + 0.1 µF Ceramic Decoupling Cap │                         [ N-MOSFET 2N7002 / AO3400 ]
-└──────────────┬───────────────────┘                         Gate ◄── D2 (GPIO3 / SENS_PWR_EN)
-               │ +3.3V_MAIN                                       │
-       ┌───────┼────────────────────────────────────────┐        GND
+│  + 0.1 µF Ceramic Decoupling Cap │                         [ 100kΩ 1% ]
+└──────────────┬───────────────────┘                              ├──► XIAO D3 (GPIO4 / ADC)
+               │ +3.3V_MAIN                                  [ 100kΩ 1% ] + [ 0.1µF Ceramic ]
+               │                                                  │
+               │                                                 GND
        ▼       ▼                                        ▼
 ┌─────────────┐┌────────────────────────────────┐ ┌───────────────────────────────┐
 │ AM312 PIR   ││ Seeed Studio XIAO ESP32-S3     │ │ TI TPS22860 High-Side Switch  │
@@ -45,7 +48,7 @@
 
 ### Legacy / Breadboard Compatibility Note
 If you already own the **Waveshare Solar Power Manager (D)** and **GY-530 VL53L0X** for Phase 1 bench prototyping:
-- Firmware `include/config.h` includes a `#define USE_LEGACY_VL53L0X` toggle and `PIN_TOF_XSHUT` option so you can test on your existing bench modules immediately before migrating to the low-Iq BQ24074 + VL53L1X outdoor power tree.
+- Firmware `include/config.h` and `platformio.ini` use `-DUSE_VL53L1X=0` (`pio run -e seeed_xiao_esp32s3_vl53l0x`) so you can test on your existing bench modules immediately before migrating to the low-Iq BQ24074 + VL53L1X outdoor power tree.
 
 ---
 
@@ -67,8 +70,8 @@ If you already own the **Waveshare Solar Power Manager (D)** and **GY-530 VL53L0
 | **D3** | `GPIO4` | `PIN_VBAT_ADC` | Analog In | `ADC1_CH3` | Non-strapping. Never exceeds `2.15 V` (4.3V / 2), safely inside ESP32-S3 ADC linear range (`11 dB` atten). |
 | **D4** | `GPIO5` | `PIN_I2C_SDA` | Bidir | Open-Drain | Non-strapping. Pull-ups MUST go to switched `+V_SENS_3V3` so I2C pins don't back-power the VL53L1X when off. |
 | **D5** | `GPIO6` | `PIN_I2C_SCL` | Output | Open-Drain | Non-strapping. Same switched pull-up rule. |
-| **D6** | `GPIO43` | `UART0_TX` | Reserved | Non-RTC | Emits ROM boot logs at 115200 baud — intentionally left unused for sensors/switches. |
-| **D7** | `GPIO44` | `UART0_RX` | Reserved | Non-RTC | Reserved for serial debug / future `VL53L1X INT`. |
+| **D6** | `GPIO43` | `PIN_UART_TX` (`UART0_TX`) | Output | Non-RTC | Routed USB-to-UART bridge TX (`115200 8N1` → adapter `RXD`). Carries `PING`, `PROV:{...}`, `SNAP_USB`, and boot/debug logs (`USB_ROUTE_VIA_PINS=1`). |
+| **D7** | `GPIO44` | `PIN_UART_RX` (`UART0_RX`) | Input | Non-RTC | Routed USB-to-UART bridge RX (`115200 8N1` ← adapter `TXD`). Connects to external CP2102/CH340/FTDI adapter (plus common `GND`). |
 | **D8–D10** | `GPIO7, 8, 9` | `SD_SPI` | Reserved | SPI SCK/MISO/MOSI | Kept free so the onboard Sense microSD slot can buffer photos if home Wi-Fi drops. |
 
 ---

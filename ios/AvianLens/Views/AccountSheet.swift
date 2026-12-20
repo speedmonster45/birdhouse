@@ -12,7 +12,11 @@ struct AccountSheet: View {
     @State private var displayName = ""
     @State private var email = ""
     @State private var password = ""
+    #if DEBUG
     @State private var showServerConfig = false
+    #endif
+    @State private var confirmDeleteAccount = false
+    @State private var isDeletingAccount = false
 
     var body: some View {
         let p = theme.palette
@@ -93,6 +97,7 @@ struct AccountSheet: View {
                             Button {
                                 Task {
                                     await auth.signOut()
+                                    store.cloudSyncedSightings = []
                                     store.showToast("Signed out.")
                                 }
                             } label: {
@@ -104,6 +109,26 @@ struct AccountSheet: View {
                                     .foregroundColor(p.accent)
                                     .clipShape(RoundedRectangle(cornerRadius: 11))
                             }
+
+                            Button(role: .destructive) {
+                                confirmDeleteAccount = true
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if isDeletingAccount {
+                                        ProgressView().tint(.red)
+                                    } else {
+                                        Image(systemName: "trash.fill")
+                                    }
+                                    Text("Delete Account Permanently")
+                                        .font(.system(size: 13.5, weight: .bold))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(Color.red.opacity(0.12))
+                                .foregroundColor(.red)
+                                .clipShape(RoundedRectangle(cornerRadius: 11))
+                            }
+                            .disabled(isDeletingAccount)
                         }
                         .padding(16)
                         .background(p.surface)
@@ -128,33 +153,29 @@ struct AccountSheet: View {
                             .frame(height: 46)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
 
-                            // Google SSO Button
-                            Button {
-                                auth.signInWithGoogle()
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Text("G")
-                                        .font(.system(size: 17, weight: .black))
-                                        .foregroundColor(Color(hex: 0x4285F4))
-                                        .frame(width: 26, height: 26)
-                                        .background(Color.white)
-                                        .clipShape(Circle())
-                                    Text("Continue with Google")
-                                        .font(.system(size: 15, weight: .bold))
+                            // Google SSO Button (only shown when server reports google_enabled == true)
+                            if auth.googleSSOAvailable {
+                                Button {
+                                    auth.signInWithGoogle()
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Text("G")
+                                            .font(.system(size: 17, weight: .black))
+                                            .foregroundColor(Color(hex: 0x4285F4))
+                                            .frame(width: 26, height: 26)
+                                            .background(Color.white)
+                                            .clipShape(Circle())
+                                        Text("Continue with Google")
+                                            .font(.system(size: 15, weight: .bold))
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(p.surfaceAlt)
+                                    .foregroundColor(p.ink)
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(p.border, lineWidth: 1.2))
+                                    .clipShape(RoundedRectangle(cornerRadius: 12))
                                 }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .background(p.surfaceAlt)
-                                .foregroundColor(p.ink)
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(p.border, lineWidth: 1.2))
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
-                            }
-                            .disabled(auth.isLoading)
-
-                            if !auth.googleSSOAvailable {
-                                Text("Tip: Set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET on your Render Prod server to activate live Google OAuth.")
-                                    .font(.system(size: 11.5))
-                                    .foregroundColor(p.inkSoft)
+                                .disabled(auth.isLoading)
                             }
 
                             HStack {
@@ -239,7 +260,8 @@ struct AccountSheet: View {
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                     }
 
-                    // Optional Account Server Setting (Prod vs Local Hub)
+                    #if DEBUG
+                    // Optional Account Server Setting (Debug-only so Production users cannot break ATS)
                     DisclosureGroup("Account Server (Prod / Local)", isExpanded: $showServerConfig) {
                         VStack(alignment: .leading, spacing: 8) {
                             TextField("https://avianlens-prod.onrender.com", text: $auth.accountServerURL)
@@ -253,7 +275,7 @@ struct AccountSheet: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
                             HStack(spacing: 8) {
-                                Button("Use Prod (Render)") {
+                                Button("Use AvianLens Cloud") {
                                     auth.accountServerURL = AuthManager.defaultProdAccountServer
                                     Task { await auth.fetchAuthConfig() }
                                 }
@@ -283,6 +305,7 @@ struct AccountSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(p.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 14))
                     .foregroundColor(p.ink)
+                    #endif
                 }
                 .padding(16)
             }
@@ -297,6 +320,25 @@ struct AccountSheet: View {
             }
             .task {
                 await auth.fetchAuthConfig()
+            }
+            .alert("Delete Account Permanently?", isPresented: $confirmDeleteAccount) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete Permanently", role: .destructive) {
+                    isDeletingAccount = true
+                    Task {
+                        let ok = await auth.deleteAccountPermanently()
+                        isDeletingAccount = false
+                        if ok {
+                            store.cloudSyncedSightings = []
+                            store.showToast("Account and cloud data permanently deleted.")
+                            dismiss()
+                        } else {
+                            store.showToast(auth.errorMessage ?? "Could not delete account.")
+                        }
+                    }
+                }
+            } message: {
+                Text("This permanently erases your AvianLens account, synced preferences, push tokens, and cloud Life List. This action cannot be undone.")
             }
         }
     }

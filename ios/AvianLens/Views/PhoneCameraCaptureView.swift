@@ -14,7 +14,7 @@ struct PhoneCameraCaptureView: View {
     @State private var isClassifying = false
 
     @State private var speciesName: String = ""
-    @State private var confidence: Double = 0.90
+    @State private var confidence: Double = 0.0
     @State private var fieldNote: String = ""
     @State private var userNotes: String = ""
     @State private var locationLabel: String = "iPhone Camera"
@@ -163,7 +163,7 @@ struct PhoneCameraCaptureView: View {
                                 .foregroundColor(p.accent)
                             }
 
-                            TextField("e.g. Northern Cardinal", text: $speciesName)
+                            TextField("e.g. Unidentified Bird or species name", text: $speciesName)
                                 .padding(10)
                                 .background(p.bg)
                                 .foregroundColor(p.ink)
@@ -254,6 +254,8 @@ struct PhoneCameraCaptureView: View {
         guard let jpeg = image.jpegData(compressionQuality: 0.82) else { return }
         isClassifying = true
         aiStatusMessage = nil
+        top3 = []
+        fieldNote = ""
         defer { isClassifying = false }
 
         if let res = await store.classifyPhonePhotoOnServer(jpegData: jpeg, locationLabel: locationLabel) {
@@ -264,11 +266,10 @@ struct PhoneCameraCaptureView: View {
             let pct = Int((res.confidence * 100).rounded())
             aiStatusMessage = "AI Vision identified: \(res.species) (\(pct)%). Tap Save or pick a different species below."
         } else {
-            aiStatusMessage = "Offline mode — pick the species from the 964-bird catalog below to save right to your Life List!"
-            if speciesName.isEmpty {
-                speciesName = "Northern Cardinal"
-                confidence = 1.0
-            }
+            speciesName = "Unidentified Bird"
+            confidence = 0.0
+            top3 = []
+            aiStatusMessage = "Offline mode — select a species from the 964-bird catalog below, or save as Unidentified Bird."
         }
     }
 

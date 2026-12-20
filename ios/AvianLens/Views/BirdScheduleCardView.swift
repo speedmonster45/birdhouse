@@ -24,13 +24,15 @@ struct BirdScheduleCardView: View {
                         Text("🗓️ Local Bird Schedule")
                             .font(SanctuaryFont.serif(16.5, weight: .bold))
                             .foregroundColor(p.ink)
-                        Text("VAR \(variant)")
-                            .font(.system(size: 9, weight: .black))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(p.accent.opacity(0.14))
-                            .foregroundColor(p.accent)
-                            .clipShape(Capsule())
+                        if flags.isDevOrBetaBuild {
+                            Text("VAR \(variant)")
+                                .font(.system(size: 9, weight: .black))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(p.accent.opacity(0.14))
+                                .foregroundColor(p.accent)
+                                .clipShape(Capsule())
+                        }
                     }
                     Text("\(theme.effectiveBiome.emoji) \(theme.effectiveBiome.shortTitle) · \(activeCount) active right now")
                         .font(.system(size: 11.5))

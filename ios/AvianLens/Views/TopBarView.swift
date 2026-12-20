@@ -55,8 +55,9 @@ struct TopBarView: View {
                 Spacer(minLength: 2)
 
                 HStack(spacing: 6) {
-                    // 1-Tap Dedicated A/B Testing & Feature Flags Switchboard (Dev / TestFlight Beta only!)
-                    if flags.isDevOrBetaBuild {
+                    #if DEBUG
+                    // 1-Tap Dedicated A/B Testing & Feature Flags Switchboard (Xcode Debug builds only!)
+                    if flags.isDevOrBetaBuild && flags.devABSwitchboard {
                         Button {
                             store.isABLabOpen = true
                         } label: {
@@ -68,6 +69,7 @@ struct TopBarView: View {
                         }
                         .accessibilityLabel("Open A/B Testing & Feature Flags Switchboard")
                     }
+                    #endif
 
                     // Phone Camera Bird Photo Capture Button
                     if flags.phoneCameraCapture {
@@ -149,7 +151,7 @@ struct TopBarView: View {
                 .ignoresSafeArea(edges: .top)
             )
 
-            // Dev-Gated Seasonal & Location Biome Banner (A/B: biome_theme_badge)
+            // Seasonal & Location Biome Banner
             if flags.devBiomeThemes {
                 let isRibbonB = flags.variant(for: "biome_theme_badge") == "B"
                 let previewBiomes: [SanctuaryBiome] = [

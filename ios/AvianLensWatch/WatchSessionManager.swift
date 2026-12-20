@@ -11,6 +11,23 @@ import WidgetKit
 final class WatchSessionManager: NSObject, ObservableObject {
     static let shared = WatchSessionManager()
     private static let cacheKey = "avianlens_watch_snapshot_v1"
+    private static let pendingClipsKey = "avianlens_watch_pending_clips_v1"
+
+    private struct PendingWatchClip: Codable, Equatable {
+        let filename: String
+        let durationSec: Double
+        let locationLabel: String
+    }
+
+    private static var persistentClipsDirectory: URL {
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = base.appendingPathComponent("WatchBirdClips", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
 
     @Published var snapshot: WatchSyncSnapshot
     @Published var isRecording: Bool = false
@@ -101,8 +118,7 @@ final class WatchSessionManager: NSObject, ObservableObject {
 
     func startRecording() {
         guard !isRecording else { return }
-        let session = AVAudioSession.sharedInstance()
-        session.requestRecordPermission { [weak self] granted in
+        AVAudioApplication.requestRecordPermission { [weak self] granted in
             Task { @MainActor in
                 guard let self else { return }
                 guard granted else {
@@ -120,20 +136,20 @@ final class WatchSessionManager: NSObject, ObservableObject {
             try session.setCategory(.playAndRecord, mode: .measurement, options: [])
             try session.setActive(true)
 
-            let tempURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("watch_bird_\(Int(Date().timeIntervalSince1970)).m4a")
+            let filename = "watch_bird_\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(6)).m4a"
+            let clipURL = Self.persistentClipsDirectory.appendingPathComponent(filename)
             let settings: [String: Any] = [
                 AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
                 AVSampleRateKey: 44100,
                 AVNumberOfChannelsKey: 1,
                 AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
             ]
-            let rec = try AVAudioRecorder(url: tempURL, settings: settings)
+            let rec = try AVAudioRecorder(url: clipURL, settings: settings)
             rec.isMeteringEnabled = true
             rec.record()
 
             self.recorder = rec
-            self.currentRecordingURL = tempURL
+            self.currentRecordingURL = clipURL
             self.startDate = Date()
             self.elapsedSeconds = 0
             self.isRecording = true
@@ -174,7 +190,13 @@ final class WatchSessionManager: NSObject, ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(false)
 
         guard let fileURL = currentRecordingURL else { return }
+        currentRecordingURL = nil
         let dur = max(1.0, elapsedSeconds)
+        let pending = PendingWatchClip(
+            filename: fileURL.lastPathComponent,
+            durationSec: dur,
+            locationLabel: snapshot.locationLabel
+        )
 
         if WCSession.isSupported() && WCSession.default.activationState == .activated {
             WCSession.default.transferFile(fileURL, metadata: [
@@ -184,7 +206,67 @@ final class WatchSessionManager: NSObject, ObservableObject {
             statusBanner = "Sent \(String(format: "%.1fs", dur)) clip to iPhone!"
             WKInterfaceDevice.current().play(.success)
         } else {
-            statusBanner = "Clip saved (waiting for iPhone)"
+            enqueuePendingClip(pending)
+            statusBanner = "Clip saved (will sync when iPhone connects)"
+        }
+    }
+
+    private func loadPendingClips() -> [PendingWatchClip] {
+        guard let data = UserDefaults.standard.data(forKey: Self.pendingClipsKey),
+              let decoded = try? JSONDecoder().decode([PendingWatchClip].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    private func savePendingClips(_ clips: [PendingWatchClip]) {
+        if let data = try? JSONEncoder().encode(clips) {
+            UserDefaults.standard.set(data, forKey: Self.pendingClipsKey)
+        }
+    }
+
+    private func enqueuePendingClip(_ clip: PendingWatchClip) {
+        var queue = loadPendingClips()
+        if !queue.contains(where: { $0.filename == clip.filename }) {
+            queue.append(clip)
+            savePendingClips(queue)
+        }
+    }
+
+    private func flushPendingClips() {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+        let session = WCSession.default
+        let inFlightNames = Set(session.outstandingFileTransfers.map { $0.file.fileURL.lastPathComponent })
+        let activeRecordingName = currentRecordingURL?.lastPathComponent
+
+        var queued = loadPendingClips()
+        // Also recover any persisted .m4a clips in Documents not yet queued or in flight
+        if let diskFiles = try? FileManager.default.contentsOfDirectory(at: Self.persistentClipsDirectory, includingPropertiesForKeys: nil) {
+            let knownNames = Set(queued.map(\.filename))
+            for url in diskFiles where url.pathExtension.lowercased() == "m4a" {
+                let name = url.lastPathComponent
+                if name != activeRecordingName && !knownNames.contains(name) && !inFlightNames.contains(name) {
+                    queued.append(PendingWatchClip(filename: name, durationSec: 3.0, locationLabel: snapshot.locationLabel))
+                }
+            }
+        }
+
+        var sentCount = 0
+        for clip in queued {
+            let url = Self.persistentClipsDirectory.appendingPathComponent(clip.filename)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            if inFlightNames.contains(clip.filename) {
+                continue
+            }
+            session.transferFile(url, metadata: [
+                "duration_sec": clip.durationSec,
+                "location_label": clip.locationLabel
+            ])
+            sentCount += 1
+        }
+        savePendingClips([])
+        if sentCount > 0 {
+            statusBanner = "Synced \(sentCount) queued clip\(sentCount == 1 ? "" : "s") to iPhone!"
         }
     }
 
@@ -217,6 +299,32 @@ extension WatchSessionManager: WCSessionDelegate {
             self.isPhoneReachable = reachable
             if !ctx.isEmpty {
                 self.applyIncomingPayload(ctx)
+            }
+            if activationState == .activated {
+                self.flushPendingClips()
+            }
+        }
+    }
+
+    nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
+        let fileURL = fileTransfer.file.fileURL
+        let filename = fileURL.lastPathComponent
+        let duration = (fileTransfer.file.metadata?["duration_sec"] as? Double) ?? 3.0
+        let location = (fileTransfer.file.metadata?["location_label"] as? String) ?? ""
+        Task { @MainActor in
+            if error == nil {
+                try? FileManager.default.removeItem(at: fileURL)
+                var queue = self.loadPendingClips()
+                queue.removeAll { $0.filename == filename }
+                self.savePendingClips(queue)
+            } else if FileManager.default.fileExists(atPath: fileURL.path) {
+                self.enqueuePendingClip(
+                    PendingWatchClip(
+                        filename: filename,
+                        durationSec: duration,
+                        locationLabel: location.isEmpty ? self.snapshot.locationLabel : location
+                    )
+                )
             }
         }
     }

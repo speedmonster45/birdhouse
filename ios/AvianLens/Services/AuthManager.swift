@@ -126,6 +126,7 @@ final class AuthManager: NSObject, ObservableObject {
     private static let tokenKeychainAccount = "avianlens_user_session_token_v1"
     private static let accountServerKey = "avianlens_account_server_url_v1"
     static let defaultProdAccountServer = "https://avianlens-prod.onrender.com"
+    private static let deprecatedCloudRunServer = "https://birdhouse-131582686701.us-central1.run.app"
 
     @Published var accountServerURL: String {
         didSet {
@@ -153,7 +154,12 @@ final class AuthManager: NSObject, ObservableObject {
 
     override init() {
         let saved = UserDefaults.standard.string(forKey: Self.accountServerKey)
-        self.accountServerURL = (saved?.isEmpty == false) ? saved! : Self.defaultProdAccountServer
+        if let saved, !saved.isEmpty, saved != Self.deprecatedCloudRunServer {
+            self.accountServerURL = saved
+        } else {
+            self.accountServerURL = Self.defaultProdAccountServer
+            UserDefaults.standard.set(Self.defaultProdAccountServer, forKey: Self.accountServerKey)
+        }
         super.init()
     }
 
@@ -382,25 +388,36 @@ final class AuthManager: NSObject, ObservableObject {
         return decoded.entries
     }
 
-    func upsertUserLifeListEntries(_ entries: [[String: Any]]) async {
+    @discardableResult
+    func upsertUserLifeListEntries(_ entries: [[String: Any]]) async -> Bool {
         guard !entries.isEmpty,
               let token = sessionToken, !token.isEmpty,
-              let url = URL(string: "\(accountServerURL)/api/v1/user/life-list") else { return }
+              let url = URL(string: "\(accountServerURL)/api/v1/user/life-list") else { return false }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["entries": entries])
-        _ = try? await URLSession.shared.data(for: req)
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            return false
+        }
+        return true
     }
 
-    func deleteUserLifeListEntry(id: String) async {
+    @discardableResult
+    func deleteUserLifeListEntry(id: String) async -> Bool {
+        let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         guard let token = sessionToken, !token.isEmpty,
-              let url = URL(string: "\(accountServerURL)/api/v1/user/life-list/\(id)") else { return }
+              let url = URL(string: "\(accountServerURL)/api/v1/user/life-list/\(encodedId)") else { return false }
         var req = URLRequest(url: url)
         req.httpMethod = "DELETE"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        _ = try? await URLSession.shared.data(for: req)
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            return false
+        }
+        return true
     }
 
     /// GDPR Art. 20: Export signed-in user's synced account data, preferences, and Life List as JSON.
@@ -418,13 +435,23 @@ final class AuthManager: NSObject, ObservableObject {
 
     /// GDPR Art. 17 & Apple App Store Guideline 5.1.1(v): Permanently delete account & synced data.
     func deleteAccountPermanently() async -> Bool {
+        errorMessage = nil
         guard let token = sessionToken, !token.isEmpty,
-              let url = URL(string: "\(accountServerURL)/api/v1/user/account") else { return false }
+              let url = URL(string: "\(accountServerURL)/api/v1/user/account") else {
+            errorMessage = "You must be signed in to delete your account."
+            return false
+        }
         var req = URLRequest(url: url)
         req.httpMethod = "DELETE"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        guard let (_, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse else {
+            errorMessage = "Could not reach account server to delete account."
+            return false
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
+            errorMessage = detail ?? "Account deletion failed (HTTP \(http.statusCode))."
             return false
         }
         await signOut()

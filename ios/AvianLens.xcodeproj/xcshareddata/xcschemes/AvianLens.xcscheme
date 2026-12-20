@@ -21,6 +21,62 @@
                ReferencedContainer = "container:AvianLens.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "B3221D8AC1A0941C0DE7C6A9"
+               BuildableName = "AvianLensControls.appex"
+               BlueprintName = "AvianLensControls"
+               ReferencedContainer = "container:AvianLens.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "3F0367F760FB459DD815CD2C"
+               BuildableName = "AvianLensTests.xctest"
+               BlueprintName = "AvianLensTests"
+               ReferencedContainer = "container:AvianLens.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "0BF2E55806CC8043FE85C545"
+               BuildableName = "AvianLensWatch.app"
+               BlueprintName = "AvianLensWatch"
+               ReferencedContainer = "container:AvianLens.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "A7D728548ED7CB7867069EF2"
+               BuildableName = "AvianLensWatchWidgets.appex"
+               BlueprintName = "AvianLensWatchWidgets"
+               ReferencedContainer = "container:AvianLens.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -39,7 +95,20 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "3F0367F760FB459DD815CD2C"
+               BuildableName = "AvianLensTests.xctest"
+               BlueprintName = "AvianLensTests"
+               ReferencedContainer = "container:AvianLens.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
+      <CommandLineArguments>
+      </CommandLineArguments>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"

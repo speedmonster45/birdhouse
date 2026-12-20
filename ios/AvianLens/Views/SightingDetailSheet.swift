@@ -9,6 +9,10 @@ struct SightingDetailSheet: View {
 
     let sighting: Sighting
 
+    private var liveSighting: Sighting {
+        store.effectiveSightings.first(where: { $0.id == sighting.id }) ?? sighting
+    }
+
     @State private var editedSpecies: String = ""
     @State private var editedNotes: String = ""
     @State private var confirmDelete = false
@@ -16,14 +20,22 @@ struct SightingDetailSheet: View {
 
     var body: some View {
         let p = theme.palette
+        let current = liveSighting
 
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if sighting.mediaType == .audio {
-                        audioPlayerBanner(palette: p)
+                    if current.mediaType == .audio {
+                        audioPlayerBanner(for: current, palette: p)
+                        if !current.imagePath.isEmpty {
+                            SightingPhotoView(imagePath: current.imagePath, hubURL: store.networkGuard.activeHubURL)
+                                .frame(height: 220)
+                                .frame(maxWidth: .infinity)
+                                .clipped()
+                                .clipShape(RoundedRectangle(cornerRadius: 16))
+                        }
                     } else {
-                        SightingPhotoView(imagePath: sighting.imagePath, hubURL: store.networkGuard.activeHubURL)
+                        SightingPhotoView(imagePath: current.imagePath, hubURL: store.networkGuard.activeHubURL)
                             .frame(height: 270)
                             .frame(maxWidth: .infinity)
                             .clipped()
@@ -32,32 +44,32 @@ struct SightingDetailSheet: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text(sighting.displaySpecies)
+                            Text(current.displaySpecies)
                                 .font(SanctuaryFont.serif(24, weight: .bold))
                                 .foregroundColor(p.ink)
                             Spacer()
                             Button {
-                                Task { await store.toggleFavorite(for: sighting) }
+                                Task { await store.toggleFavorite(for: current) }
                             } label: {
-                                Image(systemName: sighting.favorite ? "heart.fill" : "heart")
+                                Image(systemName: current.favorite ? "heart.fill" : "heart")
                                     .font(.system(size: 18))
-                                    .foregroundColor(sighting.favorite ? p.accent : p.inkSoft)
+                                    .foregroundColor(current.favorite ? p.accent : p.inkSoft)
                             }
                         }
 
-                        Text(metaSubtitle)
+                        Text(metaSubtitle(for: current))
                             .font(.system(size: 12.5))
                             .foregroundColor(p.inkSoft)
 
-                        if !sighting.fieldNote.isEmpty {
-                            Text(sighting.fieldNote)
+                        if !current.fieldNote.isEmpty {
+                            Text(current.fieldNote)
                                 .font(.system(size: 14.5))
                                 .foregroundColor(p.ink)
                                 .padding(.top, 4)
                         }
 
-                        if !sighting.plumageNotes.isEmpty {
-                            Text("Notes: \(sighting.plumageNotes)")
+                        if !current.plumageNotes.isEmpty {
+                            Text("Notes: \(current.plumageNotes)")
                                 .font(.system(size: 13))
                                 .foregroundColor(p.inkSoft)
                                 .padding(.top, 2)
@@ -71,7 +83,7 @@ struct SightingDetailSheet: View {
                             .tracking(0.5)
                             .foregroundColor(p.inkSoft)
 
-                        ForEach(sighting.top3Candidates) { cand in
+                        ForEach(current.top3Candidates) { cand in
                             let pct = Int((cand.confidence * 100).rounded())
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
@@ -101,10 +113,10 @@ struct SightingDetailSheet: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14))
 
                     if flags.devSpeciesCompare {
-                        devSpeciesCompareCard(palette: p)
+                        devSpeciesCompareCard(for: current, palette: p)
                     }
 
-                    if sighting.isSample {
+                    if current.isSample {
                         Text("Sample preview card — stays visible until your first real bird photo or bird song is saved.")
                             .font(.system(size: 12.5))
                             .foregroundColor(p.inkSoft)
@@ -137,7 +149,7 @@ struct SightingDetailSheet: View {
                             HStack(spacing: 10) {
                                 Button {
                                     Task {
-                                        await store.updateSighting(sighting, species: editedSpecies, userNotes: editedNotes)
+                                        await store.updateSighting(current, species: editedSpecies, userNotes: editedNotes)
                                         dismiss()
                                     }
                                 } label: {
@@ -181,8 +193,8 @@ struct SightingDetailSheet: View {
                 }
             }
             .onAppear {
-                editedSpecies = sighting.displaySpecies
-                editedNotes = sighting.userNotes
+                editedSpecies = current.displaySpecies
+                editedNotes = current.userNotes
                 if flags.devSpeciesCompare {
                     flags.trackEvent(experiment: "compare_layout", eventName: "drawer_viewed")
                 }
@@ -190,7 +202,7 @@ struct SightingDetailSheet: View {
             .confirmationDialog("Delete this sighting permanently?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete Permanently", role: .destructive) {
                     Task {
-                        await store.deleteSighting(sighting)
+                        await store.deleteSighting(current)
                         dismiss()
                     }
                 }
@@ -198,16 +210,16 @@ struct SightingDetailSheet: View {
         }
     }
 
-    private var metaSubtitle: String {
-        if sighting.mediaType == .audio {
-            let loc = sighting.locationLabel.isEmpty ? "On the Go" : sighting.locationLabel
-            return "\(sighting.formattedDate) • \(String(format: "%.1fs", max(1.0, sighting.audioDurationSec))) audio • \(loc)"
+    private func metaSubtitle(for current: Sighting) -> String {
+        if current.mediaType == .audio {
+            let loc = current.locationLabel.isEmpty ? "On the Go" : current.locationLabel
+            return "\(current.formattedDate) • \(String(format: "%.1fs", max(1.0, current.audioDurationSec))) audio • \(loc)"
         }
-        return "\(sighting.formattedDate) • \(sighting.distanceMm > 0 ? sighting.distanceMm : 220) mm focal zone"
+        return "\(current.formattedDate) • \(current.distanceMm > 0 ? current.distanceMm : 220) mm focal zone"
     }
 
-    private func devSpeciesCompareCard(palette p: SanctuaryPalette) -> some View {
-        let info = DevFieldGuideHelper.compareInfo(for: sighting.displaySpecies)
+    private func devSpeciesCompareCard(for current: Sighting, palette p: SanctuaryPalette) -> some View {
+        let info = DevFieldGuideHelper.compareInfo(for: current.displaySpecies)
         let variant = flags.variant(for: "compare_layout")
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -215,13 +227,15 @@ struct SightingDetailSheet: View {
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundColor(p.ink)
                 Spacer()
-                Text("DEV A/B · VAR \(variant)")
-                    .font(.system(size: 9.5, weight: .black))
-                    .foregroundColor(p.accent)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(p.accent.opacity(0.14))
-                    .clipShape(Capsule())
+                if flags.isDevOrBetaBuild {
+                    Text("DEV A/B · VAR \(variant)")
+                        .font(.system(size: 9.5, weight: .black))
+                        .foregroundColor(p.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(p.accent.opacity(0.14))
+                        .clipShape(Capsule())
+                }
             }
 
             Text("Compare vs. \(info.lookAlike)")
@@ -275,15 +289,15 @@ struct SightingDetailSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    private func audioPlayerBanner(palette p: SanctuaryPalette) -> some View {
-        let isPlaying = audioService.playingSightingId == sighting.id
+    private func audioPlayerBanner(for current: Sighting, palette p: SanctuaryPalette) -> some View {
+        let isPlaying = audioService.playingSightingId == current.id
         return VStack(spacing: 14) {
             HStack {
                 Label("Captured Bird Song", systemImage: "waveform")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(Color(hex: 0x9BE8C5))
                 Spacer()
-                Text(String(format: "%.1f sec", max(1.0, sighting.audioDurationSec)))
+                Text(String(format: "%.1f sec", max(1.0, current.audioDurationSec)))
                     .font(.system(size: 12, weight: .bold))
                     .foregroundColor(.white.opacity(0.85))
             }
@@ -293,9 +307,9 @@ struct SightingDetailSheet: View {
 
             Button {
                 audioService.togglePlayback(
-                    sightingId: sighting.id,
-                    localFilename: sighting.localAudioFilename,
-                    remoteURL: store.resolvedAudioURL(for: sighting.audioPath)
+                    sightingId: current.id,
+                    localFilename: current.localAudioFilename,
+                    remoteURL: store.resolvedAudioURL(for: current.audioPath)
                 )
             } label: {
                 HStack(spacing: 8) {

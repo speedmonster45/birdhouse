@@ -9,8 +9,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "1.5.1"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.5.3"
+    CURRENT_PROJECT_VERSION: "2"
     DEVELOPMENT_TEAM: "5ZHTR8ZY48"
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -27,6 +27,7 @@ targets:
       - path: Shared
     resources:
       - path: AvianLens/Resources
+      - path: AvianLens/PrivacyInfo.xcprivacy
     dependencies:
       - target: AvianLensControls
         embed: true
@@ -36,9 +37,9 @@ targets:
       path: AvianLens/Info.plist
       properties:
         CFBundleDisplayName: AvianLens S3
-        CFBundleShortVersionString: "1.5.1"
-        CFBundleVersion: "1"
-        AvianLensReleaseTag: "1.5.1-b1"
+        CFBundleShortVersionString: "1.5.3"
+        CFBundleVersion: "2"
+        AvianLensReleaseTag: "1.5.3-b2"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: AccentColor
@@ -117,6 +118,8 @@ targets:
       - path: AvianLensWatch
       - path: Shared/AvianLensSharedTheme.swift
       - path: Shared/BirdScheduleEngine.swift
+    resources:
+      - path: AvianLensWatch/PrivacyInfo.xcprivacy
     dependencies:
       - target: AvianLensWatchWidgets
         embed: true
@@ -155,6 +158,22 @@ targets:
       - sdk: WidgetKit.framework
       - sdk: SwiftUI.framework
 
+  AvianLensTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: AvianLensTests
+    dependencies:
+      - target: AvianLens
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nathangillespie.avianlens.s3.tests
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/AvianLens.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AvianLens"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
 schemes:
   AvianLens:
     build:
@@ -163,8 +182,13 @@ schemes:
         AvianLensControls: all
         AvianLensWatch: all
         AvianLensWatchWidgets: all
+        AvianLensTests: [test]
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - AvianLensTests
   AvianLensWatch:
     build:
       targets:

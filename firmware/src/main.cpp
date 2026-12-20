@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <HTTPClient.h>
@@ -11,10 +12,16 @@
 #include <esp_camera.h>
 #include <esp_sleep.h>
 #include <esp_ota_ops.h>
+#include <esp_task_wdt.h>
 #include <driver/gpio.h>
+#include <mbedtls/sha256.h>
+#include <sys/time.h>
+#include <stdarg.h>
 
 #include "pins.h"
 #include "config.h"
+#include "root_cas.h"
+#include "avianlens_logic.h"
 
 #if USE_VL53L1X
 #include <VL53L1X.h>
@@ -23,13 +30,27 @@
 #endif
 
 // ============================================================================
+// DUAL-STREAM SERIAL ROUTING (T-020)
+// When ARDUINO_USB_CDC_ON_BOOT=1 and USB_ROUTE_VIA_PINS=1:
+//   - Serial  = native USB-C CDC (HWCDC)
+//   - Serial0 = Hardware UART0 on XIAO D6 (GPIO43 TX) & D7 (GPIO44 RX)
+// When ARDUINO_USB_CDC_ON_BOOT=0 and USB_ROUTE_VIA_PINS=1:
+//   - Serial IS Hardware UART0 on D6/D7 (avoid double-init of Serial0)
+// ============================================================================
+#if defined(USB_ROUTE_VIA_PINS) && USB_ROUTE_VIA_PINS && defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+#define HAS_DUAL_SERIAL 1
+#else
+#define HAS_DUAL_SERIAL 0
+#endif
+
+// ============================================================================
 // RTC-PERSISTENT STATE (SURVIVES DEEP SLEEP)
 // ============================================================================
 RTC_DATA_ATTR uint32_t rtcBootCount        = 0;
 RTC_DATA_ATTR uint32_t rtcWifiFailCount    = 0;
 RTC_DATA_ATTR uint32_t rtcCooldownSec      = DEFAULT_COOLDOWN_SEC;
-RTC_DATA_ATTR uint64_t rtcLastUploadEpoch  = 0; // Approx monotonic seconds via sleep accounting
-RTC_DATA_ATTR uint64_t rtcApproxClockSec   = 0;
+RTC_DATA_ATTR int64_t  rtcLastUploadEpoch  = 0;
+RTC_DATA_ATTR bool     rtcHasUploaded      = false;
 RTC_DATA_ATTR bool     rtcHasWifiCache     = false;
 RTC_DATA_ATTR uint8_t  rtcCachedBssid[6]   = {0};
 RTC_DATA_ATTR int32_t  rtcCachedChannel    = 0;
@@ -44,13 +65,82 @@ VL53L0X tof;
 // Runtime NVS Configuration
 String cfgSsid, cfgPass, cfgApiUrl, cfgApiKey, cfgDeviceId;
 
-// BLE Provisioning state
+// Hardware lifecycle state (per-boot)
+static bool gI2cStarted             = false;
+static bool gCameraInitialized      = false;
+static bool gCameraSuspendedThisBoot = false;
+
+// Thread-safe BLE / Serial Provisioning handoff (T-007)
 static NimBLECharacteristic* pStatusChar = nullptr;
-static volatile bool blePayloadReady = false;
-static String bleConfigJson = "";
+static portMUX_TYPE gBleMux              = portMUX_INITIALIZER_UNLOCKED;
+static bool gBlePayloadReady             = false;
+static char gBleConfigBuf[1024]          = {0};
+static size_t gBleConfigLen              = 0;
+static Stream* gProvisionReplyStream     = nullptr;
+
+// Forward declarations
+String getShortMacSuffix();
+bool initCamera();
+void suspendCameraToStandby();
+void factoryResetNvs();
+bool processProvisionJson(const String& jsonStr, Stream* replyStream);
 
 // ============================================================================
-// HELPERS: DEVICE NAME, NVS CONFIG, SENSOR POWER RAIL, BATTERY
+// DUAL-STREAM SERIAL LOGGING & HEADER-PIN UART0 INITIALIZATION (T-020)
+// ============================================================================
+void initSerialStreams() {
+#if HAS_DUAL_SERIAL
+    Serial.begin(USB_PIN_BAUD);
+    Serial0.begin(USB_PIN_BAUD, SERIAL_8N1, PIN_UART_RX, PIN_UART_TX);
+#elif defined(USB_ROUTE_VIA_PINS) && USB_ROUTE_VIA_PINS
+    Serial.begin(USB_PIN_BAUD, SERIAL_8N1, PIN_UART_RX, PIN_UART_TX);
+#else
+    Serial.begin(USB_PIN_BAUD);
+#endif
+}
+
+void logPrint(const char* s) {
+    if (!s) return;
+    Serial.print(s);
+#if HAS_DUAL_SERIAL
+    Serial0.print(s);
+#endif
+}
+
+void logPrint(const String& s) {
+    logPrint(s.c_str());
+}
+
+void logPrintln(const char* s) {
+    if (!s) return;
+    Serial.println(s);
+#if HAS_DUAL_SERIAL
+    Serial0.println(s);
+#endif
+}
+
+void logPrintln(const String& s) {
+    logPrintln(s.c_str());
+}
+
+void logPrintf(const char* fmt, ...) {
+    char buf[384];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    logPrint(buf);
+}
+
+void logFlush() {
+    Serial.flush();
+#if HAS_DUAL_SERIAL
+    Serial0.flush();
+#endif
+}
+
+// ============================================================================
+// HELPERS: DEVICE NAME, RTC CLOCK, NVS CONFIG, SENSOR POWER RAIL, BATTERY
 // ============================================================================
 String getShortMacSuffix() {
     uint64_t mac = ESP.getEfuseMac();
@@ -59,12 +149,18 @@ String getShortMacSuffix() {
     return String(buf);
 }
 
+int64_t getRtcEpochSec() {
+    struct timeval tv;
+    gettimeofday(&tv, nullptr);
+    return (int64_t)tv.tv_sec;
+}
+
 void setSensorPower(bool on) {
     gpio_hold_dis(PIN_SENS_PWR_EN);
     pinMode(PIN_SENS_PWR_EN, OUTPUT);
     digitalWrite(PIN_SENS_PWR_EN, on ? HIGH : LOW);
     if (on) {
-        delay(18); // Allow TPS22860 + VL53L1X boot stabilization
+        delay(SENSOR_PWR_SETTLE_MS); // Allow TPS22860 + VL53L1X + VBAT ADC stabilization (25 ms)
     }
 }
 
@@ -76,28 +172,48 @@ bool loadConfig() {
     cfgApiKey   = prefs.getString("api_key", "dev-feeder-key");
     cfgDeviceId = prefs.getString("dev_id", "feeder-" + getShortMacSuffix());
     prefs.end();
-    return cfgSsid.length() > 0 && cfgApiUrl.length() > 0;
+
+    cfgSsid.trim();
+    std::string normUrl = avianlens::normalizeApiUrl(cfgApiUrl.c_str());
+    cfgApiUrl = String(normUrl.c_str());
+    if (cfgDeviceId.length() == 0) {
+        cfgDeviceId = "feeder-" + getShortMacSuffix();
+    }
+    return cfgSsid.length() > 0 && avianlens::isValidHttpUrl(cfgApiUrl.c_str());
 }
 
 void saveConfig(const String& ssid, const String& pass,
                 const String& apiUrl, const String& apiKey, const String& devId) {
+    std::string normUrl = avianlens::normalizeApiUrl(apiUrl.c_str());
+    String finalDevId = devId;
+    finalDevId.trim();
+    if (finalDevId.length() == 0) {
+        finalDevId = "feeder-" + getShortMacSuffix();
+    }
+    String finalApiKey = apiKey;
+    finalApiKey.trim();
+    if (finalApiKey.length() == 0) {
+        finalApiKey = "dev-feeder-key";
+    }
+
     prefs.begin("feeder", false);
     prefs.putString("ssid", ssid);
     prefs.putString("pass", pass);
-    prefs.putString("api_url", apiUrl);
-    prefs.putString("api_key", apiKey);
-    prefs.putString("dev_id", devId);
+    prefs.putString("api_url", String(normUrl.c_str()));
+    prefs.putString("api_key", finalApiKey);
+    prefs.putString("dev_id", finalDevId);
     prefs.end();
     rtcHasWifiCache = false;
 }
 
 void factoryResetNvs() {
-    Serial.println("[RESET] Wiping NVS credentials...");
+    logPrintln("[RESET] Wiping NVS credentials...");
     prefs.begin("feeder", false);
     prefs.clear();
     prefs.end();
     rtcHasWifiCache = false;
     rtcWifiFailCount = 0;
+    rtcHasUploaded = false;
 }
 
 int readBatteryMillivolts() {
@@ -113,243 +229,32 @@ int readBatteryMillivolts() {
 }
 
 // ============================================================================
-// DEEP SLEEP WITH CAMERA SCCB STANDBY + LOAD SWITCH HOLD + DUAL WAKE
+// UNIFIED HTTP / HTTPS CLIENT HELPER (T-006)
+// Uses WiFiClientSecure + embedded Root CA bundle for https:// endpoints and
+// plain WiFiClient for local RFC-1918 http:// hubs.
 // ============================================================================
-void goToDeepSleep(uint32_t sleepSec) {
-    // 1. Cut external sensor rail (VL53L1X + I2C pull-ups + VBAT divider = 0 nA)
-    Wire.end();
-    pinMode(PIN_I2C_SDA, INPUT);
-    pinMode(PIN_I2C_SCL, INPUT);
-    setSensorPower(false);
-    gpio_hold_en(PIN_SENS_PWR_EN);
-    gpio_deep_sleep_hold_en();
-
-    // 2. Shut down radios cleanly
-    WiFi.disconnect(true, false);
-    WiFi.mode(WIFI_OFF);
-
-    // 3. Account approximate monotonic clock for hardware cooldown across wakes
-    rtcApproxClockSec += (millis() / 1000UL) + sleepSec;
-
-    // 4. Arm DUAL hardware wakeups:
-    //    - EXT0: Magnetic Reed Switch pulled LOW (wakes anytime for BLE pairing!)
-    //    - EXT1: AM312 PIR rising HIGH (bird motion)
-    //    - TIMER: Periodic heartbeat / remote snapshot / OTA poll
-    esp_sleep_enable_ext0_wakeup(PIN_REED_PAIR, 0);
-    esp_sleep_enable_ext1_wakeup(1ULL << PIN_PIR_WAKE, ESP_EXT1_WAKEUP_ANY_HIGH);
-    esp_sleep_enable_timer_wakeup((uint64_t)sleepSec * 1000000ULL);
-
-    Serial.printf("[SLEEP] Deep sleep for %u s (boot #%u)\n", sleepSec, rtcBootCount);
-    Serial.flush();
-    esp_deep_sleep_start();
-}
-
-// ============================================================================
-// CONCURRENT BLE + SOFTAP CAPTIVE PORTAL PROVISIONING (ZERO-XCODE FRIENDLY!)
-// ============================================================================
-// Runs BOTH NimBLE GATT (for Web Bluetooth / native app) AND SoftAP Captive
-// Portal ("AvianLens-Setup-XXXX" @ http://192.168.4.1 for iPhone Safari) at
-// the exact same time so no 3-minute timeout wait is ever required.
-void notifyBleStatus(const String& status) {
-    Serial.println("[BLE] Status -> " + status);
-    if (pStatusChar) {
-        pStatusChar->setValue(status.c_str());
-        pStatusChar->notify();
+bool beginHttpClient(HTTPClient& http,
+                     WiFiClient& plainClient,
+                     WiFiClientSecure& secureClient,
+                     const String& url) {
+    if (url.startsWith("https://")) {
+        secureClient.setCACert(ROOT_CA_BUNDLE);
+        secureClient.setHandshakeTimeout(15);
+        return http.begin(secureClient, url);
     }
-}
-
-class ConfigCallbacks : public NimBLECharacteristicCallbacks {
-    void onWrite(NimBLECharacteristic* pChar) override {
-        std::string val = pChar->getValue();
-        if (!val.empty()) {
-            bleConfigJson = String(val.c_str());
-            blePayloadReady = true;
-        }
+    if (url.startsWith("http://")) {
+        return http.begin(plainClient, url);
     }
-};
-
-void runBleProvisioningMode() {
-    String suffix  = getShortMacSuffix();
-    String bleName = String(BLE_DEVICE_PREFIX) + suffix;
-    String apSsid  = String("AvianLens-Setup-") + suffix;
-    Serial.println("[SETUP] Starting Dual Provisioning -> BLE: " + bleName + " | SoftAP: " + apSsid);
-
-    // 1. Start SoftAP Captive Portal immediately (instant iPhone Safari onboarding)
-    WiFi.mode(WIFI_AP_STA);
-    WiFi.softAP(apSsid.c_str(), BLE_POP_PIN);
-    delay(150);
-
-    DNSServer dns;
-    dns.start(53, "*", WiFi.softAPIP());
-
-    WebServer server(80);
-    bool provisioned = false;
-
-    const char* htmlForm =
-        "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
-        "<title>AvianLens Setup</title><style>body{font-family:-apple-system,sans-serif;max-width:420px;margin:24px auto;padding:14px;background:#F5F5F0}"
-        ".card{background:#fff;padding:18px;border-radius:12px}input,button{width:100%;padding:11px;margin:8px 0;box-sizing:border-box;border-radius:8px;border:1px solid #ccc}"
-        "button{background:#D95D39;color:#fff;border:0;font-weight:700;font-size:15px}</style></head>"
-        "<body><div class='card'><h2>AvianLens S3 Wi-Fi Setup</h2><form method='POST' action='/save'>"
-        "<input name='ssid' placeholder='Home 2.4 GHz Wi-Fi SSID' required>"
-        "<input name='pass' type='password' placeholder='Wi-Fi Password'>"
-        "<input name='api_url' placeholder='Backend URL (http://192.168.1.50:8000)' required>"
-        "<input name='api_key' placeholder='API Key' value='dev-feeder-key'>"
-        "<input name='device_id' placeholder='Feeder ID' value='feeder-01'>"
-        "<button type='submit'>Save & Connect Feeder</button></form></div></body></html>";
-
-    server.on("/", HTTP_GET, [&]() { server.send(200, "text/html", htmlForm); });
-    server.onNotFound([&]() { server.send(200, "text/html", htmlForm); });
-    server.on("/save", HTTP_POST, [&]() {
-        String ssid   = server.arg("ssid");
-        String pass   = server.arg("pass");
-        String apiUrl = server.arg("api_url");
-        String apiKey = server.arg("api_key");
-        String devId  = server.arg("device_id");
-        apiUrl.trim();
-        if (apiUrl.endsWith("/")) apiUrl.remove(apiUrl.length() - 1);
-
-        WiFi.begin(ssid.c_str(), pass.c_str());
-        unsigned long t0 = millis();
-        while (WiFi.status() != WL_CONNECTED && millis() - t0 < 12000UL) {
-            delay(200);
-        }
-        if (WiFi.status() == WL_CONNECTED) {
-            saveConfig(ssid, pass, apiUrl, apiKey, devId);
-            server.send(200, "text/html", "<h3>Connected! IP: " + WiFi.localIP().toString() + "</h3><p>Feeder rebooting into bird-watch mode...</p>");
-            provisioned = true;
-        } else {
-            server.send(400, "text/html", "<h3>Wi-Fi failed. Verify 2.4 GHz SSID/password and retry.</h3>");
-        }
-    });
-    server.begin();
-
-    // 2. Start NimBLE GATT concurrently (works with Chrome Web Bluetooth / EAS app)
-    NimBLEDevice::init(bleName.c_str());
-    NimBLEDevice::setMTU(256);
-
-    NimBLEServer* pServer = NimBLEDevice::createServer();
-    NimBLEService* pService = pServer->createService(BLE_SERVICE_UUID);
-
-    NimBLECharacteristic* pConfigChar = pService->createCharacteristic(
-        BLE_CHAR_CONFIG_UUID,
-        NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR
-    );
-    pConfigChar->setCallbacks(new ConfigCallbacks());
-
-    pStatusChar = pService->createCharacteristic(
-        BLE_CHAR_STATUS_UUID,
-        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY
-    );
-    pStatusChar->setValue("WAITING");
-
-    pService->start();
-    NimBLEAdvertising* pAdv = NimBLEDevice::getAdvertising();
-    pAdv->addServiceUUID(BLE_SERVICE_UUID);
-    pAdv->setScanResponse(true);
-    pAdv->start();
-
-    unsigned long startMs = millis();
-    while (!provisioned && millis() - startMs < BLE_PROVISION_TIMEOUT) {
-        dns.processNextRequest();
-        server.handleClient();
-
-        if (blePayloadReady) {
-            blePayloadReady = false;
-            JsonDocument doc;
-            if (deserializeJson(doc, bleConfigJson)) {
-                notifyBleStatus("JSON_ERR");
-                continue;
-            }
-
-            String pop    = doc["pop"] | "";
-            String ssid   = doc["ssid"] | "";
-            String pass   = doc["pass"] | "";
-            String apiUrl = doc["api_url"] | "";
-            String apiKey = doc["api_key"] | "dev-feeder-key";
-            String defaultDevId = String("feeder-") + suffix;
-            String devId  = doc["device_id"].is<const char*>() ? doc["device_id"].as<String>() : defaultDevId;
-            apiUrl.trim();
-            if (apiUrl.endsWith("/")) apiUrl.remove(apiUrl.length() - 1);
-
-            if (pop != BLE_POP_PIN) {
-                notifyBleStatus("AUTH_FAIL");
-                continue;
-            }
-
-            notifyBleStatus("CONNECTING");
-            WiFi.begin(ssid.c_str(), pass.c_str());
-            unsigned long t0 = millis();
-            while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000UL) {
-                delay(200);
-            }
-
-            if (WiFi.status() == WL_CONNECTED) {
-                saveConfig(ssid, pass, apiUrl, apiKey, devId);
-                notifyBleStatus("CONNECTED:" + WiFi.localIP().toString());
-                provisioned = true;
-            } else {
-                notifyBleStatus("WIFI_FAIL");
-                WiFi.disconnect(false);
-            }
-        }
-        delay(10);
-    }
-
-    server.stop();
-    dns.stop();
-    NimBLEDevice::deinit(true);
-    if (provisioned) {
-        delay(1200);
-        ESP.restart();
-    }
-    goToDeepSleep(HEARTBEAT_SLEEP_SEC);
-}
-
-// ============================================================================
-// TIME-OF-FLIGHT PERCH GATE (VL53L1X 4x4 ROI / VL53L0X FALLBACK)
-// ============================================================================
-int measurePerchDistanceMm() {
-    Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
-    Wire.setClock(400000);
-    tof.setTimeout(300);
-
-    if (!tof.init()) {
-        Serial.println("[TOF] Init failed!");
-        return -1;
-    }
-
-#if USE_VL53L1X
-    // Narrow 4x4 SPAD ROI strictly focused on perch centerline (sunlight-resistant Short mode)
-    tof.setDistanceMode(VL53L1X::Short);
-    tof.setROISize(4, 4);
-    tof.setROICenter(199);
-    tof.setMeasurementTimingBudget(33000);
-    int r[3];
-    for (int i = 0; i < 3; i++) {
-        r[i] = tof.readSingle(true);
-        delay(10);
-    }
-#else
-    tof.setMeasurementTimingBudget(33000);
-    int r[3];
-    for (int i = 0; i < 3; i++) {
-        r[i] = tof.readRangeSingleMillimeters();
-        delay(15);
-    }
-#endif
-
-    // Median-of-3 rejects transient raindrop/wing reflections
-    if (r[0] > r[1]) std::swap(r[0], r[1]);
-    if (r[1] > r[2]) std::swap(r[1], r[2]);
-    if (r[0] > r[1]) std::swap(r[0], r[1]);
-    return r[1];
+    logPrintln("[HTTP] Unsupported URL scheme: " + url);
+    return false;
 }
 
 // ============================================================================
 // CAMERA INIT + SCCB SOFTWARE STANDBY (SOLVES SENSE BOARD SLEEP LEAK!)
 // ============================================================================
 bool initCamera() {
+    if (gCameraInitialized) return true;
+
     camera_config_t config = {};
     config.ledc_channel = LEDC_CHANNEL_0;
     config.ledc_timer   = LEDC_TIMER_0;
@@ -377,7 +282,10 @@ bool initCamera() {
     config.fb_location  = CAMERA_FB_IN_PSRAM;
     config.grab_mode    = CAMERA_GRAB_LATEST;
 
-    if (esp_camera_init(&config) != ESP_OK) return false;
+    if (esp_camera_init(&config) != ESP_OK) {
+        gCameraInitialized = false;
+        return false;
+    }
 
     sensor_t* s = esp_camera_sensor_get();
     if (s) {
@@ -388,10 +296,13 @@ bool initCamera() {
         s->set_awb_gain(s, 1);
         s->set_exposure_ctrl(s, 1);
     }
+    gCameraInitialized = true;
+    gCameraSuspendedThisBoot = false;
     return true;
 }
 
 void suspendCameraToStandby() {
+    if (!gCameraInitialized) return;
     sensor_t* s = esp_camera_sensor_get();
     if (s) {
         if (s->id.PID == OV2640_PID) {
@@ -404,10 +315,501 @@ void suspendCameraToStandby() {
         }
     }
     esp_camera_deinit();
+    gCameraInitialized = false;
+    gCameraSuspendedThisBoot = true;
+}
+
+void ensureCameraStandbyBeforeSleep() {
+    if (gCameraSuspendedThisBoot) return;
+    if (!gCameraInitialized) {
+        if (initCamera()) {
+            suspendCameraToStandby();
+        }
+    } else {
+        suspendCameraToStandby();
+    }
 }
 
 // ============================================================================
-// FAST WI-FI CONNECT (BSSID/CHANNEL CACHE) + EXPONENTIAL BACKOFF
+// WIRED USB COMMAND HANDLERS: PING, SNAP_USB, PROV:<json> (T-020)
+// Works identically on XIAO header pins D6/D7 (Serial0) & USB-C (Serial).
+// ============================================================================
+void enqueueProvisionPayload(const char* data, size_t len, Stream* replyStream) {
+    if (!data || len == 0) return;
+    size_t copyLen = len < (sizeof(gBleConfigBuf) - 1) ? len : (sizeof(gBleConfigBuf) - 1);
+    portENTER_CRITICAL(&gBleMux);
+    memcpy(gBleConfigBuf, data, copyLen);
+    gBleConfigBuf[copyLen] = '\0';
+    gBleConfigLen = copyLen;
+    gProvisionReplyStream = replyStream;
+    gBlePayloadReady = true;
+    portEXIT_CRITICAL(&gBleMux);
+}
+
+void handleSnapUsb(Stream& out) {
+    bool tempInit = false;
+    if (!gCameraInitialized) {
+        if (!initCamera()) {
+            out.print("<<JPG_ERR:cam_init_failed>>\n");
+            out.flush();
+            return;
+        }
+        tempInit = true;
+        for (int i = 0; i < 2; i++) {
+            camera_fb_t* warmup = esp_camera_fb_get();
+            if (warmup) esp_camera_fb_return(warmup);
+            esp_task_wdt_reset();
+            delay(60);
+        }
+    }
+
+    camera_fb_t* fb = esp_camera_fb_get();
+    if (!fb) {
+        out.print("<<JPG_ERR:fb_capture_failed>>\n");
+        out.flush();
+        if (tempInit) suspendCameraToStandby();
+        return;
+    }
+
+    // IMPORTANT: Raw JPEG bytes start immediately after ">>" (no newline before SOI)
+    out.printf("<<JPG_START:%u>>", (unsigned)fb->len);
+    const size_t chunkSize = 1024;
+    size_t offset = 0;
+    while (offset < fb->len) {
+        size_t toWrite = (fb->len - offset) < chunkSize ? (fb->len - offset) : chunkSize;
+        out.write(fb->buf + offset, toWrite);
+        offset += toWrite;
+        esp_task_wdt_reset();
+        yield();
+    }
+    out.print("<<JPG_END>>\n");
+    out.flush();
+
+    esp_camera_fb_return(fb);
+    if (tempInit) {
+        suspendCameraToStandby();
+    }
+}
+
+void handleSerialLine(String line,
+                      Stream& port,
+                      bool inProvisionMode,
+                      bool allowBenchShortcuts,
+                      bool* outBenchUploadReq) {
+    line.trim();
+    if (line.length() == 0) return;
+
+    if (line == "PING") {
+        port.print("<<PONG:" + String(BLE_DEVICE_PREFIX) + getShortMacSuffix() + ">>\n");
+        port.flush();
+        return;
+    }
+
+    if (line == "SNAP_USB") {
+        handleSnapUsb(port);
+        return;
+    }
+
+    if (line.startsWith("PROV:")) {
+        String jsonPayload = line.substring(5);
+        jsonPayload.trim();
+        if (inProvisionMode) {
+            enqueueProvisionPayload(jsonPayload.c_str(), jsonPayload.length(), &port);
+        } else {
+            if (processProvisionJson(jsonPayload, &port)) {
+                logFlush();
+                delay(PROVISION_FLUSH_MS);
+                ESP.restart();
+            }
+        }
+        return;
+    }
+
+    if (allowBenchShortcuts) {
+        if (line == "r" || line == "R") {
+            factoryResetNvs();
+            logFlush();
+            delay(200);
+            ESP.restart();
+        } else if (line == "u" || line == "U") {
+            if (outBenchUploadReq) *outBenchUploadReq = true;
+        }
+    }
+}
+
+void pollSingleStream(Stream& port,
+                      String& lineBuf,
+                      bool inProvisionMode,
+                      bool allowBenchShortcuts,
+                      bool* outBenchUploadReq) {
+    while (port.available() > 0) {
+        int ch = port.read();
+        if (ch < 0) break;
+        if (ch == '\n' || ch == '\r') {
+            if (lineBuf.length() > 0) {
+                String completed = lineBuf;
+                lineBuf = "";
+                handleSerialLine(completed, port, inProvisionMode, allowBenchShortcuts, outBenchUploadReq);
+            }
+        } else if (lineBuf.length() < 768) {
+            lineBuf += (char)ch;
+        }
+    }
+}
+
+void pollSerialCommands(bool inProvisionMode = false,
+                        bool allowBenchShortcuts = false,
+                        bool* outBenchUploadReq = nullptr) {
+    static String serialBuf;
+    pollSingleStream(Serial, serialBuf, inProvisionMode, allowBenchShortcuts, outBenchUploadReq);
+#if HAS_DUAL_SERIAL
+    static String serial0Buf;
+    pollSingleStream(Serial0, serial0Buf, inProvisionMode, allowBenchShortcuts, outBenchUploadReq);
+#endif
+}
+
+// ============================================================================
+// DEEP SLEEP WITH CAMERA SCCB STANDBY + LOAD SWITCH HOLD + PIR STORM GUARD
+// ============================================================================
+void goToDeepSleep(uint32_t sleepSec) {
+    // 1. Cut external sensor rail (VL53L1X + I2C pull-ups + VBAT divider = 0 nA)
+    if (gI2cStarted) {
+        Wire.end();
+        gI2cStarted = false;
+    }
+    pinMode(PIN_I2C_SDA, INPUT);
+    pinMode(PIN_I2C_SCL, INPUT);
+    setSensorPower(false);
+    gpio_hold_en(PIN_SENS_PWR_EN);
+    gpio_deep_sleep_hold_en();
+
+    // 2. Shut down radios cleanly
+    WiFi.disconnect(true, false);
+    WiFi.mode(WIFI_OFF);
+
+    // 3. Guard against EXT1 level-triggered PIR reboot storms (T-008):
+    //    Wait up to PIR_SETTLE_WAIT_MS (3.5s) for AM312 PIR output to drop LOW.
+    //    If still HIGH, sleep briefly on timer WITHOUT arming EXT1.
+    bool pirClear = (digitalRead(PIN_PIR_WAKE) == LOW);
+    if (!pirClear) {
+        unsigned long waitStart = millis();
+        while (millis() - waitStart < PIR_SETTLE_WAIT_MS) {
+            if (digitalRead(PIN_PIR_WAKE) == LOW) {
+                pirClear = true;
+                break;
+            }
+            esp_task_wdt_reset();
+            delay(50);
+        }
+    }
+
+    // 4. Arm hardware wakeups:
+    //    - EXT0: Magnetic Reed Switch pulled LOW (wakes anytime for BLE pairing)
+    //    - EXT1: AM312 PIR rising HIGH (only when PIR is currently LOW)
+    //    - TIMER: Periodic heartbeat / remote snapshot / OTA poll
+    esp_sleep_enable_ext0_wakeup(PIN_REED_PAIR, 0);
+    uint32_t actualSleepSec = sleepSec;
+    if (pirClear) {
+        esp_sleep_enable_ext1_wakeup(1ULL << PIN_PIR_WAKE, ESP_EXT1_WAKEUP_ANY_HIGH);
+    } else {
+        actualSleepSec = min(sleepSec, (uint32_t)PIR_STILL_HIGH_SLEEP_S);
+        logPrintf("[SLEEP] PIR still HIGH after %lu ms; deferring EXT1 for %u s\n",
+                  (unsigned long)PIR_SETTLE_WAIT_MS, actualSleepSec);
+    }
+    esp_sleep_enable_timer_wakeup((uint64_t)actualSleepSec * 1000000ULL);
+
+    logPrintf("[SLEEP] Deep sleep for %u s (boot #%u, rtc=%lld)\n",
+              actualSleepSec, rtcBootCount, (long long)getRtcEpochSec());
+    logFlush();
+    esp_deep_sleep_start();
+}
+
+// ============================================================================
+// CONCURRENT BLE + SOFTAP CAPTIVE PORTAL + WIRED SERIAL PROVISIONING (T-007)
+// ============================================================================
+void notifyProvisionStatus(const String& status, Stream* replyStream = nullptr) {
+    logPrintln("[BLE] Status -> " + status);
+    if (pStatusChar) {
+        pStatusChar->setValue(status.c_str());
+        pStatusChar->notify();
+    }
+    if (replyStream) {
+        replyStream->println(status);
+        replyStream->flush();
+    }
+}
+
+class ConfigCallbacks : public NimBLECharacteristicCallbacks {
+    void onWrite(NimBLECharacteristic* pChar) override {
+        std::string val = pChar->getValue();
+        if (!val.empty()) {
+            enqueueProvisionPayload(val.data(), val.size(), nullptr);
+        }
+    }
+};
+
+// Static instance avoids heap allocation leak across provisioning cycles
+static ConfigCallbacks sConfigCallbacks;
+
+bool processProvisionJson(const String& jsonStr, Stream* replyStream) {
+    JsonDocument doc;
+    if (deserializeJson(doc, jsonStr)) {
+        notifyProvisionStatus("JSON_ERR", replyStream);
+        return false;
+    }
+
+    String pop    = doc["pop"] | "";
+    String ssid   = doc["ssid"] | "";
+    String pass   = doc["pass"] | "";
+    String apiUrl = doc["api_url"] | "";
+    String apiKey = doc["api_key"] | "dev-feeder-key";
+    String defaultDevId = String("feeder-") + getShortMacSuffix();
+    String devId  = doc["device_id"].is<const char*>() ? doc["device_id"].as<String>() : defaultDevId;
+
+    ssid.trim();
+    std::string normUrl = avianlens::normalizeApiUrl(apiUrl.c_str());
+    apiUrl = String(normUrl.c_str());
+    devId.trim();
+    if (devId.length() == 0) devId = defaultDevId;
+
+    if (ssid.length() == 0 || !avianlens::isValidHttpUrl(apiUrl.c_str())) {
+        notifyProvisionStatus("JSON_ERR", replyStream);
+        return false;
+    }
+
+    if (pop != BLE_POP_PIN) {
+        notifyProvisionStatus("AUTH_FAIL", replyStream);
+        return false;
+    }
+
+    notifyProvisionStatus("CONNECTING", replyStream);
+    WiFi.begin(ssid.c_str(), pass.c_str());
+    unsigned long t0 = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000UL) {
+        esp_task_wdt_reset();
+        delay(200);
+    }
+
+    if (WiFi.status() == WL_CONNECTED) {
+        saveConfig(ssid, pass, apiUrl, apiKey, devId);
+        String ipStr = WiFi.localIP().toString();
+        notifyProvisionStatus("CONNECTED:" + ipStr, replyStream);
+        // Also emit "CONNECTED! IP:" marker on serial for USB setup tools
+        logPrintln("[PROV] CONNECTED! IP: " + ipStr);
+        if (replyStream) {
+            replyStream->println("CONNECTED! IP: " + ipStr);
+            replyStream->flush();
+        }
+        return true;
+    }
+
+    notifyProvisionStatus("WIFI_FAIL", replyStream);
+    WiFi.disconnect(false);
+    return false;
+}
+
+void runBleProvisioningMode() {
+    String suffix  = getShortMacSuffix();
+    String bleName = String(BLE_DEVICE_PREFIX) + suffix;
+    String apSsid  = String("AvianLens-Setup-") + suffix;
+    String defaultDevId = String("feeder-") + suffix;
+    logPrintln("[SETUP] Starting Dual Provisioning -> BLE: " + bleName + " | SoftAP: " + apSsid);
+
+    // Clear any stale payload
+    portENTER_CRITICAL(&gBleMux);
+    gBlePayloadReady = false;
+    gBleConfigLen = 0;
+    gProvisionReplyStream = nullptr;
+    portEXIT_CRITICAL(&gBleMux);
+
+    // 1. Start SoftAP Captive Portal immediately (instant iPhone Safari onboarding)
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.softAP(apSsid.c_str(), BLE_POP_PIN);
+    delay(150);
+
+    DNSServer dns;
+    dns.start(53, "*", WiFi.softAPIP());
+
+    WebServer server(80);
+    bool provisioned = false;
+
+    String htmlForm =
+        "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>AvianLens Setup</title><style>body{font-family:-apple-system,sans-serif;max-width:420px;margin:24px auto;padding:14px;background:#F5F5F0}"
+        ".card{background:#fff;padding:18px;border-radius:12px}input,button{width:100%;padding:11px;margin:8px 0;box-sizing:border-box;border-radius:8px;border:1px solid #ccc}"
+        "button{background:#D95D39;color:#fff;border:0;font-weight:700;font-size:15px}</style></head>"
+        "<body><div class='card'><h2>AvianLens S3 Wi-Fi Setup</h2><form method='POST' action='/save'>"
+        "<input name='ssid' placeholder='Home 2.4 GHz Wi-Fi SSID' required>"
+        "<input name='pass' type='password' placeholder='Wi-Fi Password'>"
+        "<input name='api_url' placeholder='Backend URL (https://avianlens-prod.onrender.com)' required>"
+        "<input name='api_key' placeholder='API Key' value='dev-feeder-key'>"
+        "<input name='device_id' placeholder='Feeder ID' value='" + defaultDevId + "'>"
+        "<button type='submit'>Save & Connect Feeder</button></form></div></body></html>";
+
+    server.on("/", HTTP_GET, [&]() { server.send(200, "text/html", htmlForm); });
+    server.onNotFound([&]() { server.send(200, "text/html", htmlForm); });
+    server.on("/save", HTTP_POST, [&]() {
+        String ssid   = server.arg("ssid");
+        String pass   = server.arg("pass");
+        String apiUrl = server.arg("api_url");
+        String apiKey = server.arg("api_key");
+        String devId  = server.arg("device_id");
+
+        ssid.trim();
+        std::string normUrl = avianlens::normalizeApiUrl(apiUrl.c_str());
+        apiUrl = String(normUrl.c_str());
+        devId.trim();
+        if (devId.length() == 0) {
+            devId = defaultDevId;
+        }
+
+        if (ssid.length() == 0 || !avianlens::isValidHttpUrl(apiUrl.c_str())) {
+            server.send(400, "text/html",
+                        "<h3>Invalid setup parameters.</h3><p>Please provide a non-empty 2.4 GHz Wi-Fi SSID and a valid http:// or https:// Backend URL.</p>");
+            return;
+        }
+
+        // Save first and send HTTP 200 BEFORE tearing down SoftAP / switching channels
+        saveConfig(ssid, pass, apiUrl, apiKey, devId);
+        server.send(200, "text/html",
+                    "<h3>Saved! Feeder ID: " + devId + "</h3><p>Feeder rebooting and connecting to " + ssid + "...</p>");
+        logPrintln("[SOFTAP] Saved credentials for SSID=" + ssid + " devId=" + devId);
+        provisioned = true;
+    });
+    server.begin();
+
+    // 2. Start NimBLE GATT concurrently
+    NimBLEDevice::init(bleName.c_str());
+    NimBLEDevice::setMTU(256);
+
+    NimBLEServer* pServer = NimBLEDevice::createServer();
+    NimBLEService* pService = pServer->createService(BLE_SERVICE_UUID);
+
+    NimBLECharacteristic* pConfigChar = pService->createCharacteristic(
+        BLE_CHAR_CONFIG_UUID,
+        NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR
+    );
+    pConfigChar->setCallbacks(&sConfigCallbacks);
+
+    pStatusChar = pService->createCharacteristic(
+        BLE_CHAR_STATUS_UUID,
+        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY
+    );
+    pStatusChar->setValue("WAITING");
+
+    pService->start();
+    NimBLEAdvertising* pAdv = NimBLEDevice::getAdvertising();
+    pAdv->addServiceUUID(BLE_SERVICE_UUID);
+    pAdv->setScanResponse(true);
+    pAdv->start();
+
+    unsigned long startMs = millis();
+    while (!provisioned && millis() - startMs < BLE_PROVISION_TIMEOUT) {
+        esp_task_wdt_reset();
+        dns.processNextRequest();
+        server.handleClient();
+        pollSerialCommands(true, false, nullptr);
+
+        char localPayload[sizeof(gBleConfigBuf)];
+        Stream* replyStream = nullptr;
+        bool hasPayload = false;
+
+        portENTER_CRITICAL(&gBleMux);
+        if (gBlePayloadReady) {
+            size_t len = gBleConfigLen < (sizeof(localPayload) - 1) ? gBleConfigLen : (sizeof(localPayload) - 1);
+            memcpy(localPayload, gBleConfigBuf, len);
+            localPayload[len] = '\0';
+            replyStream = gProvisionReplyStream;
+            gBlePayloadReady = false;
+            gProvisionReplyStream = nullptr;
+            hasPayload = true;
+        }
+        portEXIT_CRITICAL(&gBleMux);
+
+        if (hasPayload) {
+            if (processProvisionJson(String(localPayload), replyStream)) {
+                provisioned = true;
+            }
+        }
+        delay(10);
+    }
+
+    // Pump server/DNS and wait >= 1200 ms BEFORE stopping SoftAP / NimBLE so
+    // BLE CONNECTED:<ip> notifications and HTTP 200 responses finish over the air.
+    if (provisioned) {
+        unsigned long flushStart = millis();
+        while (millis() - flushStart < PROVISION_FLUSH_MS) {
+            esp_task_wdt_reset();
+            dns.processNextRequest();
+            server.handleClient();
+            delay(20);
+        }
+    }
+
+    server.stop();
+    dns.stop();
+    pStatusChar = nullptr;
+    NimBLEDevice::deinit(true);
+
+    if (provisioned) {
+        logFlush();
+        ESP.restart();
+    }
+
+    // Put camera into SCCB standby on cold-boot provisioning timeout (T-008)
+    ensureCameraStandbyBeforeSleep();
+    goToDeepSleep(HEARTBEAT_SLEEP_SEC);
+}
+
+// ============================================================================
+// TIME-OF-FLIGHT PERCH GATE (VL53L1X 4x4 ROI / VL53L0X FALLBACK) (T-008)
+// ============================================================================
+int measurePerchDistanceMm() {
+    Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+    gI2cStarted = true;
+    Wire.setClock(400000);
+    tof.setTimeout(300);
+
+    if (!tof.init()) {
+        logPrintln("[TOF] Init failed!");
+        return -1;
+    }
+
+    int validSamples[3];
+    size_t validCount = 0;
+
+#if USE_VL53L1X
+    // Narrow 4x4 SPAD ROI strictly focused on perch centerline (sunlight-resistant Short mode)
+    tof.setDistanceMode(VL53L1X::Short);
+    tof.setROISize(4, 4);
+    tof.setROICenter(199);
+    tof.setMeasurementTimingBudget(33000);
+    for (int i = 0; i < 3; i++) {
+        uint16_t reading = tof.readSingle(true);
+        if (!tof.timeoutOccurred() && tof.ranging_data.range_status == VL53L1X::RangeValid) {
+            validSamples[validCount++] = (int)reading;
+        }
+        esp_task_wdt_reset();
+        delay(10);
+    }
+#else
+    tof.setMeasurementTimingBudget(33000);
+    for (int i = 0; i < 3; i++) {
+        uint16_t reading = tof.readRangeSingleMillimeters();
+        if (!tof.timeoutOccurred() && reading < 8190) {
+            validSamples[validCount++] = (int)reading;
+        }
+        esp_task_wdt_reset();
+        delay(15);
+    }
+#endif
+
+    // Median of valid samples rejects transient raindrop/wing reflections
+    return avianlens::selectMedianValidSample(validSamples, validCount);
+}
+
+// ============================================================================
+// FAST WI-FI CONNECT (BSSID/CHANNEL CACHE) + NULL-CHECKED BSSID (T-008)
 // ============================================================================
 bool connectWiFiFast() {
     WiFi.mode(WIFI_STA);
@@ -422,20 +824,32 @@ bool connectWiFiFast() {
 
         unsigned long t0 = millis();
         while (WiFi.status() != WL_CONNECTED && millis() - t0 < WIFI_CONNECT_TIMEOUT) {
+            esp_task_wdt_reset();
             delay(100);
         }
 
         if (WiFi.status() == WL_CONNECTED) {
             rtcWifiFailCount = 0;
-            rtcCachedChannel = WiFi.channel();
-            memcpy(rtcCachedBssid, WiFi.BSSID(), 6);
-            rtcHasWifiCache = true;
+            const uint8_t* bssid = WiFi.BSSID();
+            int32_t channel = WiFi.channel();
+            if (bssid != nullptr && channel > 0) {
+                memcpy(rtcCachedBssid, bssid, 6);
+                rtcCachedChannel = channel;
+                rtcHasWifiCache = true;
+            } else {
+                rtcHasWifiCache = false;
+            }
             return true;
         }
         WiFi.disconnect(true);
         rtcHasWifiCache = false;
         if (attempt < MAX_WIFI_RETRIES - 1) {
-            delay(2000UL * (attempt + 1));
+            unsigned long backoffMs = 2000UL * (attempt + 1);
+            unsigned long b0 = millis();
+            while (millis() - b0 < backoffMs) {
+                esp_task_wdt_reset();
+                delay(100);
+            }
         }
     }
 
@@ -444,51 +858,162 @@ bool connectWiFiFast() {
 }
 
 // ============================================================================
-// OTA FIRMWARE UPDATE + AUTOMATIC ROLLBACK VERIFICATION
+// OTA FIRMWARE UPDATE + SAFE SHA-256 VERIFICATION & ROLLBACK GUARD (T-006)
 // ============================================================================
 void confirmOtaImageIfPending() {
     const esp_partition_t* running = esp_ota_get_running_partition();
     esp_ota_img_states_t otaState;
     if (esp_ota_get_state_partition(running, &otaState) == ESP_OK) {
         if (otaState == ESP_OTA_IMG_PENDING_VERIFY) {
-            Serial.println("[OTA] Marking new firmware VALID (canceling rollback).");
+            logPrintln("[OTA] Marking new firmware VALID (canceling rollback).");
             esp_ota_mark_app_valid_cancel_rollback();
         }
     }
 }
 
-void performOtaUpdate(const String& otaUrl) {
-    if (otaUrl.length() == 0) return;
-    Serial.println("[OTA] Downloading firmware from: " + otaUrl);
+void performOtaUpdate(const String& rawOtaUrl) {
+    std::string resolvedStd = avianlens::resolveRelativeUrl(cfgApiUrl.c_str(), rawOtaUrl.c_str());
+    if (!avianlens::isValidHttpUrl(resolvedStd)) {
+        if (!resolvedStd.empty()) {
+            logPrintln("[OTA] Ignoring invalid OTA URL: " + String(resolvedStd.c_str()));
+        }
+        return;
+    }
+
+    String otaUrl(resolvedStd.c_str());
+    logPrintln("[OTA] Downloading firmware from: " + otaUrl);
+
+    WiFiClient plainClient;
+    WiFiClientSecure secureClient;
     HTTPClient http;
-    http.begin(otaUrl);
+    if (!beginHttpClient(http, plainClient, secureClient, otaUrl)) {
+        logPrintln("[OTA] HTTP client begin failed.");
+        return;
+    }
+
     http.setTimeout(30000);
-    http.addHeader("X-Api-Key", cfgApiKey);
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    http.setRedirectLimit(5);
+
+    const char* headerKeys[] = {"X-Firmware-SHA256"};
+    http.collectHeaders(headerKeys, 1);
+
+    // Only attach X-Api-Key when OTA URL shares origin with configured backend API
+    if (avianlens::urlsShareOrigin(resolvedStd, cfgApiUrl.c_str())) {
+        http.addHeader("X-Api-Key", cfgApiKey);
+    }
 
     int code = http.GET();
-    if (code == 200) {
-        int totalLen = http.getSize();
-        if (totalLen > 0 && Update.begin(totalLen)) {
-            WiFiClient* stream = http.getStreamPtr();
-            size_t written = Update.writeStream(*stream);
-            if (written == (size_t)totalLen && Update.end(true)) {
-                Serial.println("[OTA] Update succeeded! Rebooting to verify...");
-                http.end();
-                delay(500);
-                ESP.restart();
+    if (code != 200) {
+        logPrintf("[OTA] Download failed: HTTP %d\n", code);
+        http.end();
+        return;
+    }
+
+    int totalLen = http.getSize();
+    if (totalLen <= 0) {
+        logPrintf("[OTA] Invalid Content-Length: %d\n", totalLen);
+        http.end();
+        return;
+    }
+
+    String expectedSha256 = http.header("X-Firmware-SHA256");
+    expectedSha256.trim();
+
+    if (!Update.begin((size_t)totalLen)) {
+        logPrintf("[OTA] Update.begin(%d) failed: %s\n", totalLen, Update.errorString());
+        http.end();
+        return;
+    }
+
+    mbedtls_sha256_context shaCtx;
+    mbedtls_sha256_init(&shaCtx);
+    mbedtls_sha256_starts_ret(&shaCtx, 0);
+
+    WiFiClient* stream = http.getStreamPtr();
+    uint8_t buf[2048];
+    size_t written = 0;
+    bool streamError = false;
+    unsigned long lastDataMs = millis();
+
+    while (written < (size_t)totalLen) {
+        esp_task_wdt_reset();
+        size_t avail = stream ? (size_t)stream->available() : 0;
+        if (avail == 0) {
+            if (!http.connected() || (millis() - lastDataMs > 15000UL)) {
+                streamError = true;
+                break;
             }
+            delay(10);
+            continue;
         }
-        Serial.printf("[OTA] Flash failed: %s\n", Update.errorString());
+
+        size_t toRead = avail < sizeof(buf) ? avail : sizeof(buf);
+        size_t remaining = (size_t)totalLen - written;
+        if (toRead > remaining) toRead = remaining;
+
+        int n = stream->readBytes(buf, toRead);
+        if (n <= 0) {
+            streamError = true;
+            break;
+        }
+        lastDataMs = millis();
+
+        if (Update.write(buf, (size_t)n) != (size_t)n) {
+            streamError = true;
+            break;
+        }
+        mbedtls_sha256_update_ret(&shaCtx, buf, (size_t)n);
+        written += (size_t)n;
+    }
+
+    unsigned char digest[32];
+    mbedtls_sha256_finish_ret(&shaCtx, digest);
+    mbedtls_sha256_free(&shaCtx);
+
+    if (streamError || written != (size_t)totalLen) {
+        logPrintf("[OTA] Stream/write error (%u/%d bytes): %s\n",
+                  (unsigned)written, totalLen, Update.errorString());
+        Update.abort();
+        http.end();
+        return;
+    }
+
+    if (expectedSha256.length() > 0) {
+        char actualHex[65];
+        for (int i = 0; i < 32; i++) {
+            snprintf(actualHex + (i * 2), 3, "%02x", digest[i]);
+        }
+        actualHex[64] = '\0';
+        if (!avianlens::constantTimeHexEquals(expectedSha256.c_str(), actualHex)) {
+            logPrintf("[OTA] SHA-256 mismatch! expected=%s actual=%s\n",
+                      expectedSha256.c_str(), actualHex);
+            Update.abort();
+            http.end();
+            return;
+        }
+        logPrintln("[OTA] SHA-256 verified OK.");
+    }
+
+    if (Update.end(true)) {
+        logPrintln("[OTA] Update succeeded! Rebooting to verify...");
+        http.end();
+        logFlush();
+        delay(500);
+        ESP.restart();
+    } else {
+        logPrintf("[OTA] Update.end failed: %s\n", Update.errorString());
+        Update.abort();
     }
     http.end();
 }
 
 // ============================================================================
-// CAPTURE, UPLOAD & HEARTBEAT
+// CAPTURE, UPLOAD & HEARTBEAT (T-006 HTTPS + POST-2XX OTA CONFIRMATION)
 // ============================================================================
 bool captureAndUpload(const String& triggerReason, int distanceMm, int vbatMv) {
     if (!initCamera()) {
-        Serial.println("[CAM] Init failed!");
+        logPrintln("[CAM] Init failed!");
         return false;
     }
 
@@ -496,6 +1021,7 @@ bool captureAndUpload(const String& triggerReason, int distanceMm, int vbatMv) {
     for (int i = 0; i < 3; i++) {
         camera_fb_t* warmup = esp_camera_fb_get();
         if (warmup) esp_camera_fb_return(warmup);
+        esp_task_wdt_reset();
         delay(80);
     }
 
@@ -507,8 +1033,8 @@ bool captureAndUpload(const String& triggerReason, int distanceMm, int vbatMv) {
 
     // Tier-1 Edge Daylight Gate: reject pitch-black night frames before Wi-Fi
     if (triggerReason == "bird_perch" && fb->len < MIN_DAYLIGHT_JPEG_LEN) {
-        Serial.printf("[GATE] Rejecting dark/blank frame (%u bytes < %u)\n",
-                      (unsigned)fb->len, (unsigned)MIN_DAYLIGHT_JPEG_LEN);
+        logPrintf("[GATE] Rejecting dark/blank frame (%u bytes < %u)\n",
+                  (unsigned)fb->len, (unsigned)MIN_DAYLIGHT_JPEG_LEN);
         esp_camera_fb_return(fb);
         suspendCameraToStandby();
         return false;
@@ -517,38 +1043,44 @@ bool captureAndUpload(const String& triggerReason, int distanceMm, int vbatMv) {
     bool ok = false;
     String otaUrl = "";
     if (connectWiFiFast()) {
-        confirmOtaImageIfPending();
-
+        WiFiClient plainClient;
+        WiFiClientSecure secureClient;
         HTTPClient http;
-        http.begin(cfgApiUrl + "/api/v1/ingest");
-        http.setTimeout(15000);
-        http.addHeader("Content-Type", "image/jpeg");
-        http.addHeader("X-Device-Id", cfgDeviceId);
-        http.addHeader("X-Api-Key", cfgApiKey);
-        http.addHeader("X-Trigger", triggerReason);
-        http.addHeader("X-Distance-Mm", String(distanceMm));
-        http.addHeader("X-Battery-Mv", String(vbatMv));
-        http.addHeader("X-Rssi", String(WiFi.RSSI()));
-        http.addHeader("X-Fw-Version", FW_VERSION);
+        String ingestUrl = cfgApiUrl + "/api/v1/ingest";
 
-        int code = http.POST(fb->buf, fb->len);
-        String body = http.getString();
-        Serial.printf("[UPLOAD] HTTP %d (%u bytes): %s\n", code, (unsigned)fb->len, body.c_str());
+        if (beginHttpClient(http, plainClient, secureClient, ingestUrl)) {
+            http.setTimeout(15000);
+            http.addHeader("Content-Type", "image/jpeg");
+            http.addHeader("X-Device-Id", cfgDeviceId);
+            http.addHeader("X-Api-Key", cfgApiKey);
+            http.addHeader("X-Trigger", triggerReason);
+            http.addHeader("X-Distance-Mm", String(distanceMm));
+            http.addHeader("X-Battery-Mv", String(vbatMv));
+            http.addHeader("X-Rssi", String(WiFi.RSSI()));
+            http.addHeader("X-Fw-Version", FW_VERSION);
 
-        if (code >= 200 && code < 300) {
-            ok = true;
-            rtcLastUploadEpoch = rtcApproxClockSec + (millis() / 1000UL);
-            JsonDocument res;
-            if (!deserializeJson(res, body)) {
-                if (res["cooldown_sec"].is<int>()) {
-                    rtcCooldownSec = res["cooldown_sec"].as<uint32_t>();
-                }
-                if (res["ota_url"].is<const char*>()) {
-                    otaUrl = res["ota_url"].as<String>();
+            esp_task_wdt_reset();
+            int code = http.POST(fb->buf, fb->len);
+            String body = http.getString();
+            logPrintf("[UPLOAD] HTTP %d (%u bytes): %s\n", code, (unsigned)fb->len, body.c_str());
+
+            if (code >= 200 && code < 300) {
+                ok = true;
+                confirmOtaImageIfPending(); // Confirm OTA ONLY after HTTP 2xx succeeds
+                rtcLastUploadEpoch = getRtcEpochSec();
+                rtcHasUploaded = true;
+                JsonDocument res;
+                if (!deserializeJson(res, body)) {
+                    if (res["cooldown_sec"].is<int>()) {
+                        rtcCooldownSec = res["cooldown_sec"].as<uint32_t>();
+                    }
+                    if (res["ota_url"].is<const char*>()) {
+                        otaUrl = res["ota_url"].as<String>();
+                    }
                 }
             }
+            http.end();
         }
-        http.end();
     }
 
     esp_camera_fb_return(fb);
@@ -562,10 +1094,15 @@ bool captureAndUpload(const String& triggerReason, int distanceMm, int vbatMv) {
 
 void runHeartbeat(int vbatMv) {
     if (!connectWiFiFast()) return;
-    confirmOtaImageIfPending();
 
+    WiFiClient plainClient;
+    WiFiClientSecure secureClient;
     HTTPClient http;
-    http.begin(cfgApiUrl + "/api/v1/feeder/heartbeat");
+    String hbUrl = cfgApiUrl + "/api/v1/feeder/heartbeat";
+    if (!beginHttpClient(http, plainClient, secureClient, hbUrl)) {
+        return;
+    }
+
     http.setTimeout(8000);
     http.addHeader("Content-Type", "application/json");
     http.addHeader("X-Api-Key", cfgApiKey);
@@ -579,10 +1116,12 @@ void runHeartbeat(int vbatMv) {
     String payload;
     serializeJson(req, payload);
 
+    esp_task_wdt_reset();
     int code = http.POST(payload);
     bool snapReq = false;
     String otaUrl = "";
-    if (code == 200) {
+    if (code >= 200 && code < 300) {
+        confirmOtaImageIfPending(); // Confirm OTA ONLY after HTTP 2xx succeeds
         JsonDocument res;
         if (!deserializeJson(res, http.getString())) {
             snapReq = res["snapshot_requested"] | false;
@@ -607,29 +1146,58 @@ void runHeartbeat(int vbatMv) {
 // ============================================================================
 // PHASE-1 BARE-BOARD CAMERA BENCH MODE (-DBENCH_CAM_ONLY=1)
 // Safe when ONLY the camera is attached: stays awake (no deep sleep so USB
-// stays live), runs Wi-Fi setup if unconfigured, and serves a live focus +
-// one-click backend upload test page at http://<esp-ip>/
+// stays live), runs Wi-Fi setup if unconfigured, serves HTTP preview/upload,
+// and supports PING / PROV / SNAP_USB / 'u' / 'r' over D6/D7 & USB-C.
 // ============================================================================
 #ifdef BENCH_CAM_ONLY
 WebServer benchServer(80);
 
+bool postBenchFrame(camera_fb_t* fb, int distanceMm, int& outCode, String& outResp) {
+    outCode = -1;
+    outResp = "HTTP begin failed";
+    if (!fb) return false;
+
+    WiFiClient plainClient;
+    WiFiClientSecure secureClient;
+    HTTPClient http;
+    String ingestUrl = cfgApiUrl + "/api/v1/ingest";
+    if (!beginHttpClient(http, plainClient, secureClient, ingestUrl)) {
+        return false;
+    }
+
+    http.setTimeout(15000);
+    http.addHeader("Content-Type", "image/jpeg");
+    http.addHeader("X-Device-Id", cfgDeviceId);
+    http.addHeader("X-Api-Key", cfgApiKey);
+    http.addHeader("X-Trigger", "manual_check");
+    http.addHeader("X-Distance-Mm", String(distanceMm));
+    http.addHeader("X-Battery-Mv", "4100");
+    http.addHeader("X-Rssi", String(WiFi.RSSI()));
+    http.addHeader("X-Fw-Version", FW_VERSION);
+
+    esp_task_wdt_reset();
+    outCode = http.POST(fb->buf, fb->len);
+    outResp = http.getString();
+    http.end();
+    return outCode >= 200 && outCode < 300;
+}
+
 void runBenchCamOnlyMode() {
-    Serial.println("[BENCH] Bare XIAO ESP32-S3 Sense + Camera Mode (No Deep Sleep)");
+    logPrintln("[BENCH] Bare XIAO ESP32-S3 Sense + Camera Mode (No Deep Sleep)");
     if (!loadConfig() || !connectWiFiFast()) {
-        Serial.println("[BENCH] Wi-Fi not configured yet -> starting Dual BLE + SoftAP setup...");
+        logPrintln("[BENCH] Wi-Fi not configured yet -> starting Dual BLE + SoftAP setup...");
         runBleProvisioningMode();
         return;
     }
 
     if (!initCamera()) {
-        Serial.println("[BENCH] ERROR: Camera init failed! Check Sense board B2B connector seating.");
-        while (true) { delay(1000); }
+        logPrintln("[BENCH] ERROR: Camera init failed! Check Sense board B2B connector seating. Will retry every 5s while keeping USB commands live.");
     }
 
-    Serial.println("============================================================");
-    Serial.println("[BENCH] READY! Open in browser: http://" + WiFi.localIP().toString() + "/");
-    Serial.println("[BENCH] Commands over Serial: 'u' = Upload frame to backend, 'r' = Wipe Wi-Fi");
-    Serial.println("============================================================");
+    logPrintln("============================================================");
+    logPrintln("[BENCH] READY! Open in browser: http://" + WiFi.localIP().toString() + "/");
+    logPrintln("[BENCH] Serial commands (D6/D7 UART0 & USB-C): 'u'=Upload, 'r'=Wipe Wi-Fi, PING, SNAP_USB, PROV:<json>");
+    logPrintln("============================================================");
 
     benchServer.on("/", HTTP_GET, []() {
         String html =
@@ -648,6 +1216,10 @@ void runBenchCamOnlyMode() {
     });
 
     benchServer.on("/snap", HTTP_GET, []() {
+        if (!gCameraInitialized && !initCamera()) {
+            benchServer.send(503, "text/plain", "Camera not initialized");
+            return;
+        }
         camera_fb_t* fb = esp_camera_fb_get();
         if (!fb) { benchServer.send(500, "text/plain", "Camera capture failed"); return; }
         benchServer.send_P(200, "image/jpeg", (const char*)fb->buf, fb->len);
@@ -655,51 +1227,47 @@ void runBenchCamOnlyMode() {
     });
 
     benchServer.on("/upload", HTTP_POST, []() {
+        if (!gCameraInitialized && !initCamera()) {
+            benchServer.send(503, "text/plain", "Camera not initialized");
+            return;
+        }
         camera_fb_t* fb = esp_camera_fb_get();
         if (!fb) { benchServer.send(500, "text/plain", "Camera capture failed"); return; }
-        HTTPClient http;
-        http.begin(cfgApiUrl + "/api/v1/ingest");
-        http.setTimeout(15000);
-        http.addHeader("Content-Type", "image/jpeg");
-        http.addHeader("X-Device-Id", cfgDeviceId);
-        http.addHeader("X-Api-Key", cfgApiKey);
-        http.addHeader("X-Trigger", "manual_check");
-        http.addHeader("X-Distance-Mm", "220");
-        http.addHeader("X-Battery-Mv", "4100");
-        http.addHeader("X-Rssi", String(WiFi.RSSI()));
-        http.addHeader("X-Fw-Version", FW_VERSION);
-        int code = http.POST(fb->buf, fb->len);
-        String resp = http.getString();
-        http.end();
+        int code = -1;
+        String resp;
+        postBenchFrame(fb, 220, code, resp);
         esp_camera_fb_return(fb);
         benchServer.send(200, "text/plain", "HTTP " + String(code) + ": " + resp);
     });
 
     benchServer.begin();
+    unsigned long lastCamRetryMs = millis();
     while (true) {
+        esp_task_wdt_reset();
         benchServer.handleClient();
-        if (Serial.available()) {
-            char c = Serial.read();
-            if (c == 'r' || c == 'R') {
-                factoryResetNvs();
-                ESP.restart();
-            } else if (c == 'u' || c == 'U') {
+
+        if (!gCameraInitialized && millis() - lastCamRetryMs >= 5000UL) {
+            lastCamRetryMs = millis();
+            if (initCamera()) {
+                logPrintln("[BENCH] Camera initialized on retry!");
+            }
+        }
+
+        bool uploadRequested = false;
+        pollSerialCommands(false, true, &uploadRequested);
+        if (uploadRequested) {
+            if (!gCameraInitialized && !initCamera()) {
+                logPrintln("[BENCH UPLOAD] Camera not initialized.");
+            } else {
                 camera_fb_t* fb = esp_camera_fb_get();
                 if (fb) {
-                    HTTPClient http;
-                    http.begin(cfgApiUrl + "/api/v1/ingest");
-                    http.setTimeout(15000);
-                    http.addHeader("Content-Type", "image/jpeg");
-                    http.addHeader("X-Device-Id", cfgDeviceId);
-                    http.addHeader("X-Api-Key", cfgApiKey);
-                    http.addHeader("X-Trigger", "manual_check");
-                    http.addHeader("X-Battery-Mv", "4100");
-                    http.addHeader("X-Rssi", String(WiFi.RSSI()));
-                    http.addHeader("X-Fw-Version", FW_VERSION);
-                    int code = http.POST(fb->buf, fb->len);
-                    Serial.printf("[BENCH UPLOAD] HTTP %d: %s\n", code, http.getString().c_str());
-                    http.end();
+                    int code = -1;
+                    String resp;
+                    postBenchFrame(fb, 220, code, resp);
+                    logPrintf("[BENCH UPLOAD] HTTP %d: %s\n", code, resp.c_str());
                     esp_camera_fb_return(fb);
+                } else {
+                    logPrintln("[BENCH UPLOAD] Camera capture failed.");
                 }
             }
         }
@@ -714,14 +1282,20 @@ void runBenchCamOnlyMode() {
 #ifdef FOCUS_CAL_MODE
 WebServer calServer(80);
 void runFocusCalibrationServer() {
-    loadConfig();
-    if (!connectWiFiFast()) {
+    if (!loadConfig() || !connectWiFiFast()) {
+        logPrintln("[FOCUS CAL] Wi-Fi not configured -> starting provisioning...");
         runBleProvisioningMode();
         return;
     }
-    initCamera();
-    Serial.println("[FOCUS CAL] Open http://" + WiFi.localIP().toString() + "/snap in browser to focus lens @ 220mm");
+    if (!initCamera()) {
+        logPrintln("[FOCUS CAL] ERROR: Camera init failed! Retrying every 5s...");
+    }
+    logPrintln("[FOCUS CAL] Open http://" + WiFi.localIP().toString() + "/snap in browser to focus lens @ 220mm");
     calServer.on("/snap", HTTP_GET, []() {
+        if (!gCameraInitialized && !initCamera()) {
+            calServer.send(503, "text/plain", "Camera not initialized");
+            return;
+        }
         camera_fb_t* fb = esp_camera_fb_get();
         if (!fb) { calServer.send(500, "text/plain", "Camera fail"); return; }
         calServer.sendHeader("Refresh", "1");
@@ -729,8 +1303,17 @@ void runFocusCalibrationServer() {
         esp_camera_fb_return(fb);
     });
     calServer.begin();
+    unsigned long lastCamRetryMs = millis();
     while (true) {
+        esp_task_wdt_reset();
         calServer.handleClient();
+        pollSerialCommands(false, false, nullptr);
+        if (!gCameraInitialized && millis() - lastCamRetryMs >= 5000UL) {
+            lastCamRetryMs = millis();
+            if (initCamera()) {
+                logPrintln("[FOCUS CAL] Camera initialized on retry!");
+            }
+        }
         delay(5);
     }
 }
@@ -740,13 +1323,25 @@ void runFocusCalibrationServer() {
 // MAIN BOOT STATE MACHINE
 // ============================================================================
 void setup() {
-    Serial.begin(115200);
+    initSerialStreams();
     delay(80);
     rtcBootCount++;
+
+    // Initialize Task Watchdog Timer (45 s panic timeout) (T-008)
+    esp_task_wdt_init(WDT_TIMEOUT_SEC, true);
+    esp_task_wdt_add(NULL);
 
     gpio_hold_dis(PIN_SENS_PWR_EN);
     pinMode(PIN_REED_PAIR, INPUT_PULLUP);
     pinMode(PIN_PIR_WAKE, INPUT);
+
+    // Brief boot-window serial check for PING / PROV:<json> / SNAP_USB (T-020)
+    unsigned long serialWinStart = millis();
+    while (millis() - serialWinStart < BOOT_SERIAL_WINDOW_MS) {
+        esp_task_wdt_reset();
+        pollSerialCommands(false, false, nullptr);
+        delay(10);
+    }
 
 #ifdef BENCH_CAM_ONLY
     runBenchCamOnlyMode();
@@ -758,10 +1353,14 @@ void setup() {
     return;
 #endif
 
-    // 1. Check Magnetic Reed Switch (3s = BLE Pair, 10s = Factory Reset)
+    esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
+
+    // 1. Check Magnetic Reed Switch (3s = BLE Pair, 10s = Factory Reset) (T-008)
+    //    Require sustained hold even on ESP_SLEEP_WAKEUP_EXT0 so glitches don't pair.
     if (digitalRead(PIN_REED_PAIR) == LOW) {
         unsigned long holdStart = millis();
         while (digitalRead(PIN_REED_PAIR) == LOW && millis() - holdStart < REED_FACTORY_RESET_MS) {
+            esp_task_wdt_reset();
             delay(50);
         }
         unsigned long held = millis() - holdStart;
@@ -769,10 +1368,18 @@ void setup() {
             factoryResetNvs();
             runBleProvisioningMode();
             return;
-        } else if (held >= REED_PROVISION_HOLD_MS || esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0) {
+        } else if (held >= REED_PROVISION_HOLD_MS) {
             runBleProvisioningMode();
             return;
+        } else if (wakeCause == ESP_SLEEP_WAKEUP_EXT0) {
+            logPrintln("[REED] Momentary EXT0 glitch (< 3s hold); returning to deep sleep.");
+            goToDeepSleep(HEARTBEAT_SLEEP_SEC);
+            return;
         }
+    } else if (wakeCause == ESP_SLEEP_WAKEUP_EXT0) {
+        logPrintln("[REED] Momentary EXT0 glitch (pin already HIGH); returning to deep sleep.");
+        goToDeepSleep(HEARTBEAT_SLEEP_SEC);
+        return;
     }
 
     if (!loadConfig()) {
@@ -780,40 +1387,47 @@ void setup() {
         return;
     }
 
-    esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
-
-    // 2. Power sensor rail -> Read VBAT + Perch ToF
+    // 2. Power sensor rail -> Read VBAT + check low-battery cutoff (T-008)
     setSensorPower(true);
     int vbatMv = readBatteryMillivolts();
+    if (avianlens::shouldEnterLowBatteryMode(vbatMv, LOW_VBAT_VALID_MIN_MV, LOW_VBAT_CUTOFF_MV)) {
+        logPrintf("[POWER] Low battery (%d mV < %d mV) — skipping camera/Wi-Fi/OTA, sleeping %u s\n",
+                  vbatMv, LOW_VBAT_CUTOFF_MV, (unsigned)LOW_VBAT_SLEEP_SEC);
+        setSensorPower(false);
+        if (wakeCause == ESP_SLEEP_WAKEUP_UNDEFINED) {
+            ensureCameraStandbyBeforeSleep();
+        }
+        goToDeepSleep(LOW_VBAT_SLEEP_SEC);
+        return;
+    }
 
     // 3. Timed Heartbeat Wake (30 min) -> Telemetry + Remote Check + OTA
     if (wakeCause == ESP_SLEEP_WAKEUP_TIMER) {
         setSensorPower(false);
         runHeartbeat(vbatMv);
-        uint32_t nextSleep = HEARTBEAT_SLEEP_SEC;
-        if (rtcWifiFailCount > 0) {
-            // Exponential backoff during router outage
-            nextSleep = min((uint32_t)HEARTBEAT_SLEEP_SEC, (uint32_t)(60U << min(rtcWifiFailCount, (uint32_t)5)));
-        }
+        uint32_t nextSleep = avianlens::computeWifiBackoffSleepSec(
+            rtcWifiFailCount, HEARTBEAT_SLEEP_SEC, MAX_BACKOFF_SLEEP_SEC);
         goToDeepSleep(nextSleep);
         return;
     }
 
-    // 4. PIR Motion Wake -> Enforce Hardware Cooldown + VL53L1X Perch Gate
-    uint64_t nowSec = rtcApproxClockSec + (millis() / 1000UL);
-    if (wakeCause == ESP_SLEEP_WAKEUP_EXT1 && (nowSec - rtcLastUploadEpoch) < rtcCooldownSec) {
-        Serial.println("[GATE] Hardware cooldown active. Skipping.");
+    // 4. PIR Motion Wake -> Enforce Real RTC Hardware Cooldown + VL53L1X Perch Gate
+    int64_t nowSec = getRtcEpochSec();
+    if (wakeCause == ESP_SLEEP_WAKEUP_EXT1 &&
+        avianlens::isCooldownActive(nowSec, rtcLastUploadEpoch, rtcHasUploaded, rtcCooldownSec)) {
+        logPrintln("[GATE] Hardware cooldown active. Skipping.");
+        setSensorPower(false);
         goToDeepSleep(HEARTBEAT_SLEEP_SEC);
         return;
     }
 
     int distMm = measurePerchDistanceMm();
     setSensorPower(false); // Done with ToF & VBAT divider -> cut power immediately!
-    Serial.printf("[TOF] Median perch distance = %d mm (VBAT = %d mV)\n", distMm, vbatMv);
+    logPrintf("[TOF] Median perch distance = %d mm (VBAT = %d mV)\n", distMm, vbatMv);
 
     if (wakeCause == ESP_SLEEP_WAKEUP_EXT1) {
         if (distMm < MIN_PERCH_MM || distMm > MAX_PERCH_MM) {
-            Serial.println("[GATE] Outside perch zone (wind/rain/background). Sleeping.");
+            logPrintln("[GATE] Outside perch zone (wind/rain/background). Sleeping.");
             goToDeepSleep(HEARTBEAT_SLEEP_SEC);
             return;
         }
@@ -823,6 +1437,9 @@ void setup() {
     String reason = (wakeCause == ESP_SLEEP_WAKEUP_EXT1) ? "bird_perch" : "boot_test";
     captureAndUpload(reason, distMm, vbatMv);
 
+    if (wakeCause == ESP_SLEEP_WAKEUP_UNDEFINED) {
+        ensureCameraStandbyBeforeSleep();
+    }
     goToDeepSleep(HEARTBEAT_SLEEP_SEC);
 }
 

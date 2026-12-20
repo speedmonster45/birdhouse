@@ -8,9 +8,17 @@ import SwiftUI
 struct BiomeParallaxBackdropView: View {
     @EnvironmentObject var theme: ThemeManager
     @EnvironmentObject var flags: FeatureFlagStore
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Vertical scroll offset (points) from foreground ScrollViews for true Z-depth parallax
     var scrollOffsetY: CGFloat = 0
+
+    private var shouldAnimate: Bool {
+        scenePhase == .active
+            && !reduceMotion
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
 
     var body: some View {
         let biome = theme.effectiveBiome
@@ -21,7 +29,7 @@ struct BiomeParallaxBackdropView: View {
         if !flags.devBiomeThemes {
             p.bg.ignoresSafeArea()
         } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 Canvas { ctx, size in
                     drawBackdrop(

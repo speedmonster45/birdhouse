@@ -120,9 +120,10 @@ enum DevFieldGuideHelper {
 }
 
 /// Centralized Prod / Dev / App Feature Flags + A/B Experiment Manager.
-/// Enforces that all Dev-only capabilities (USB-C Bench Snap, Forecast, Rarity XP,
-/// Look-Alike Compare, Blueprint CAD A/B) are strictly OFF in Release/Prod builds
-/// and enabled with live A/B switching in Xcode Debug / Dev builds.
+/// Keeps shipped consumer features (Biome Themes, Bird Schedules, Activity Forecast,
+/// Rarity Badges, Look-Alike Compare, Watch Styles, 3D CAD Blueprint) enabled in
+/// Production/Release builds while gating strictly Dev-only tools (USB-C Bench Snap,
+/// Dev A/B Switchboard) behind `#if DEBUG` so App Review never sees internal Dev UI.
 @MainActor
 final class FeatureFlagStore: ObservableObject {
     private static let overridesKey = "avianlens_dev_flag_overrides_v2"
@@ -135,20 +136,27 @@ final class FeatureFlagStore: ObservableObject {
     let isDebugAppBuild: Bool = false
     #endif
 
-    /// Detects TestFlight Beta installs at runtime while keeping App Store Production builds locked down.
-    let isTestFlightBuild: Bool = {
-        Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
-    }()
+    /// Retained for source compatibility; NEVER used to expose Dev UI because
+    /// Apple App Review also runs with a `sandboxReceipt`.
+    let isTestFlightBuild: Bool = false
 
+    /// Strictly `#if DEBUG` only — guaranteed `false` in all Release / App Store / App Review builds.
     var isDevOrBetaBuild: Bool {
-        isDebugAppBuild || isTestFlightBuild
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
     }
 
     @Published var serverEnv: String = "prod"
     @Published var lastSyncedBaseURL: String = ""
 
-    // Core Prod/App Flags
+    // Strictly Dev-Only Flags (OFF in Release/Prod, ON in `#if DEBUG`)
     @Published var usbSnapBench: Bool = false
+    @Published var devABSwitchboard: Bool = false
+
+    // Core Prod/App Flags
     @Published var phoneCameraCapture: Bool = true
     @Published var birdSongCatcher: Bool = true
     @Published var googleSSOAuth: Bool = true
@@ -157,14 +165,14 @@ final class FeatureFlagStore: ObservableObject {
     @Published var sampleShowcaseMode: Bool = true
     @Published var controlCenterScanner: Bool = true
 
-    // Dev-Gated Experimental Feature Flags (OFF in Prod, ON in Dev/Debug)
-    @Published var devActivityForecast: Bool = false
-    @Published var devRarityBadges: Bool = false
-    @Published var devSpeciesCompare: Bool = false
-    @Published var devCadBlueprint: Bool = false
-    @Published var devBiomeThemes: Bool = false
-    @Published var devWatchStyles: Bool = false
-    @Published var devBirdSchedules: Bool = false
+    // Graduated Consumer Feature Flags (ON by default in Production/Release & Debug)
+    @Published var devActivityForecast: Bool = true
+    @Published var devRarityBadges: Bool = true
+    @Published var devSpeciesCompare: Bool = true
+    @Published var devCadBlueprint: Bool = true
+    @Published var devBiomeThemes: Bool = true
+    @Published var devWatchStyles: Bool = true
+    @Published var devBirdSchedules: Bool = true
 
     // A/B Testing State
     @Published var visitorId: String = ""
@@ -193,34 +201,35 @@ final class FeatureFlagStore: ObservableObject {
             self.visitorId = created
         }
 
-        if isDevOrBetaBuild {
-            if let saved = UserDefaults.standard.dictionary(forKey: Self.overridesKey) as? [String: Bool] {
-                self.devOverrides = saved
-            }
-            if let savedVars = UserDefaults.standard.dictionary(forKey: Self.variantOverridesKey) as? [String: String] {
-                for (k, v) in savedVars {
-                    self.variants[k] = v
-                }
-            }
-            // USB Bench Snap stays strictly Xcode-Debug-only (OFF in TestFlight & App Store Prod!)
-            self.usbSnapBench = isDebugAppBuild ? (devOverrides["usb_snap_bench"] ?? true) : false
-            self.devActivityForecast = devOverrides["dev_activity_forecast"] ?? true
-            self.devRarityBadges = devOverrides["dev_rarity_badges"] ?? true
-            self.devSpeciesCompare = devOverrides["dev_species_compare"] ?? true
-            self.devCadBlueprint = devOverrides["dev_cad_blueprint"] ?? true
-            self.devBiomeThemes = devOverrides["dev_biome_themes"] ?? true
-            self.devWatchStyles = devOverrides["dev_watch_styles"] ?? true
-            self.devBirdSchedules = devOverrides["dev_bird_schedules"] ?? true
-        } else {
-            self.usbSnapBench = false
-            self.devActivityForecast = false
-            self.devRarityBadges = false
-            self.devSpeciesCompare = false
-            self.devCadBlueprint = false
-            self.devBiomeThemes = false
-            self.devWatchStyles = false
-            self.devBirdSchedules = false
+        #if DEBUG
+        if let saved = UserDefaults.standard.dictionary(forKey: Self.overridesKey) as? [String: Bool] {
+            self.devOverrides = saved
         }
+        if let savedVars = UserDefaults.standard.dictionary(forKey: Self.variantOverridesKey) as? [String: String] {
+            for (k, v) in savedVars {
+                self.variants[k] = v
+            }
+        }
+        self.usbSnapBench = devOverrides["usb_snap_bench"] ?? true
+        self.devABSwitchboard = devOverrides["dev_ab_switchboard"] ?? true
+        self.devActivityForecast = devOverrides["dev_activity_forecast"] ?? true
+        self.devRarityBadges = devOverrides["dev_rarity_badges"] ?? true
+        self.devSpeciesCompare = devOverrides["dev_species_compare"] ?? true
+        self.devCadBlueprint = devOverrides["dev_cad_blueprint"] ?? true
+        self.devBiomeThemes = devOverrides["dev_biome_themes"] ?? true
+        self.devWatchStyles = devOverrides["dev_watch_styles"] ?? true
+        self.devBirdSchedules = devOverrides["dev_bird_schedules"] ?? true
+        #else
+        self.usbSnapBench = false
+        self.devABSwitchboard = false
+        self.devActivityForecast = true
+        self.devRarityBadges = true
+        self.devSpeciesCompare = true
+        self.devCadBlueprint = true
+        self.devBiomeThemes = true
+        self.devWatchStyles = true
+        self.devBirdSchedules = true
+        #endif
         applyOverridesIfDebug()
     }
 
@@ -255,8 +264,10 @@ final class FeatureFlagStore: ObservableObject {
             self.sampleShowcaseMode = payload.flags["sample_showcase_mode"] ?? true
             self.controlCenterScanner = payload.flags["control_center_scanner"] ?? true
 
-            if isDevOrBetaBuild {
-                self.usbSnapBench = isDebugAppBuild ? (payload.flags["usb_snap_bench"] ?? true) : false
+            #if DEBUG
+            self.usbSnapBench = payload.flags["usb_snap_bench"] ?? true
+            self.devABSwitchboard = payload.flags["dev_ab_switcher"] ?? true
+            if payload.isDev {
                 self.devActivityForecast = payload.flags["dev_activity_forecast"] ?? true
                 self.devRarityBadges = payload.flags["dev_rarity_badges"] ?? true
                 self.devSpeciesCompare = payload.flags["dev_species_compare"] ?? true
@@ -265,15 +276,26 @@ final class FeatureFlagStore: ObservableObject {
                 self.devWatchStyles = payload.flags["dev_watch_styles"] ?? true
                 self.devBirdSchedules = payload.flags["dev_bird_schedules"] ?? true
             } else {
-                self.usbSnapBench = false
-                self.devActivityForecast = false
-                self.devRarityBadges = false
-                self.devSpeciesCompare = false
-                self.devCadBlueprint = false
-                self.devBiomeThemes = false
-                self.devWatchStyles = false
-                self.devBirdSchedules = false
+                self.devActivityForecast = true
+                self.devRarityBadges = true
+                self.devSpeciesCompare = true
+                self.devCadBlueprint = true
+                self.devBiomeThemes = true
+                self.devWatchStyles = true
+                self.devBirdSchedules = true
             }
+            #else
+            // Release/Prod: strictly keep internal Dev tools OFF and graduated consumer features ON.
+            self.usbSnapBench = false
+            self.devABSwitchboard = false
+            self.devActivityForecast = true
+            self.devRarityBadges = true
+            self.devSpeciesCompare = true
+            self.devCadBlueprint = true
+            self.devBiomeThemes = true
+            self.devWatchStyles = true
+            self.devBirdSchedules = true
+            #endif
             applyOverridesIfDebug()
         } catch {
             // Keep safe local defaults when offline
@@ -349,6 +371,7 @@ final class FeatureFlagStore: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.overridesKey)
         UserDefaults.standard.removeObject(forKey: Self.variantOverridesKey)
         usbSnapBench = isDebugAppBuild
+        devABSwitchboard = isDebugAppBuild
         devActivityForecast = true
         devRarityBadges = true
         devSpeciesCompare = true
@@ -365,22 +388,9 @@ final class FeatureFlagStore: ObservableObject {
     }
 
     private func applyOverridesIfDebug() {
-        guard isDevOrBetaBuild else {
-            usbSnapBench = false
-            devActivityForecast = false
-            devRarityBadges = false
-            devSpeciesCompare = false
-            devCadBlueprint = false
-            devBiomeThemes = false
-            devWatchStyles = false
-            devBirdSchedules = false
-            return
-        }
-        if isDebugAppBuild, let v = devOverrides["usb_snap_bench"] {
-            usbSnapBench = v
-        } else if !isDebugAppBuild {
-            usbSnapBench = false
-        }
+        #if DEBUG
+        if let v = devOverrides["usb_snap_bench"] { usbSnapBench = v }
+        if let v = devOverrides["dev_ab_switchboard"] { devABSwitchboard = v }
         if let v = devOverrides["dev_activity_forecast"] { devActivityForecast = v }
         if let v = devOverrides["dev_rarity_badges"] { devRarityBadges = v }
         if let v = devOverrides["dev_species_compare"] { devSpeciesCompare = v }
@@ -394,5 +404,16 @@ final class FeatureFlagStore: ObservableObject {
         if let v = devOverrides["lan_only_feeder_control"] { lanOnlyFeederControl = v }
         if let v = devOverrides["showcase_3d_model"] { showcase3DModel = v }
         if let v = devOverrides["sample_showcase_mode"] { sampleShowcaseMode = v }
+        #else
+        usbSnapBench = false
+        devABSwitchboard = false
+        devActivityForecast = true
+        devRarityBadges = true
+        devSpeciesCompare = true
+        devCadBlueprint = true
+        devBiomeThemes = true
+        devWatchStyles = true
+        devBirdSchedules = true
+        #endif
     }
 }

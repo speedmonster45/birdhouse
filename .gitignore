@@ -29,3 +29,21 @@ mobile/dist/
 # Xcode user state
 **/xcuserdata/
 *.xcuserstate
+
+# Scripts
+scripts/__pycache__/
+
+# Rust prototype
+rust-ingest/target/
+
+# Android local/build artifacts
+android/local.properties
+android/build/
+android/app/build/
+android/.gradle/
+
+# Accidental literal template dir
+{{HOMEBREW_PREFIX}}/
+
+# Personal order invoices / receipts
+docs/purchases/

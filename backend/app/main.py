@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import ipaddress
 import json
 import os
@@ -17,12 +18,17 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+# Load .env BEFORE importing internal app modules that read env vars at import time
+load_dotenv()
+
 from app.auth import (
+    ALLOWED_REDIRECT_SCHEMES,
     SESSION_COOKIE_NAME,
     SESSION_TTL_SEC,
     build_apple_web_authorize_url,
     build_google_authorize_url,
     complete_google_oauth_callback,
+    consume_apple_oauth_state,
     extract_session_token,
     get_current_user,
     get_google_client_id,
@@ -55,14 +61,16 @@ from app.experiments import (
 from app.feature_flags import get_all_flags_payload, get_flag, set_dev_override
 from app.push import is_apns_configured, send_apns_push
 
-load_dotenv()
-
 API_KEY = os.getenv("FEEDER_API_KEY", "dev-feeder-key")
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
 DEFAULT_MIN_CONFIDENCE = float(os.getenv("MIN_BIRD_CONFIDENCE", "0.85"))
 COOLDOWN_SEC = int(os.getenv("NOTIFY_COOLDOWN_SEC", "180"))
 DHASH_MAX_HAMMING = int(os.getenv("DHASH_MAX_HAMMING", "8"))
 OTA_TARGET_VERSION = os.getenv("OTA_TARGET_VERSION", "").strip()
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB hard cap on photo/audio uploads
+TRUSTED_PROXY_IPS = {
+    ip.strip() for ip in os.getenv("TRUSTED_PROXY_IPS", "").split(",") if ip.strip()
+}
 
 STATIC_DIR = Path(__file__).parent / "static"
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
@@ -89,28 +97,132 @@ ALLOW_WAN_REMOTE_CONTROL = os.getenv("ALLOW_WAN_REMOTE_CONTROL", "false").lower(
 
 
 def _check_api_key(x_api_key: str) -> None:
-    if x_api_key != API_KEY:
+    if not x_api_key or not hmac.compare_digest(x_api_key, API_KEY):
         raise HTTPException(status_code=401, detail="Invalid API key")
 
 
-def _assert_local_network_client(request: Request, x_api_key: str = "") -> None:
-    """Restricts feeder remote-control operations strictly to clients on this local Wi-Fi/LAN.
-    Blocks external/WAN requests so no one outside the local network can control cameras."""
-    if x_api_key and x_api_key != API_KEY:
-        raise HTTPException(status_code=401, detail="Invalid API key")
-    if ALLOW_WAN_REMOTE_CONTROL:
-        return
-    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-    host = forwarded or (request.client.host if request.client else "")
-    if not host or host in ("testclient", "localhost"):
-        return
+def _require_auth_or_api_key(request: Request, x_api_key: str = "") -> Optional[dict]:
+    """Requires either an authenticated user session (Bearer/cookie) OR a valid X-Api-Key."""
+    user = get_current_user(request)
+    if user:
+        return user
+    if x_api_key and hmac.compare_digest(x_api_key, API_KEY):
+        return None
+    raise HTTPException(
+        status_code=401,
+        detail="Authentication (Bearer token/session) or valid X-Api-Key required.",
+    )
+
+
+async def _read_bounded_body(request: Request, max_bytes: int = MAX_UPLOAD_BYTES) -> bytes:
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Payload exceeds {max_bytes // (1024 * 1024)} MB maximum upload size.",
+                )
+        except ValueError:
+            pass
+    body = await request.body()
+    if len(body) > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Payload exceeds {max_bytes // (1024 * 1024)} MB maximum upload size.",
+        )
+    return body
+
+
+def _is_valid_image_bytes(data: bytes, require_jpeg: bool = False) -> bool:
+    if len(data) < 12:
+        return False
+    if data.startswith(b"\xff\xd8\xff"):
+        return True
+    if require_jpeg:
+        return False
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return True
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return True
+    return False
+
+
+def _is_valid_audio_bytes(data: bytes) -> bool:
+    if len(data) < 12:
+        return False
+    if data[4:8] == b"ftyp":  # M4A / MP4 / AAC ISO BMFF
+        return True
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":  # WAV
+        return True
+    if data[:3] == b"ID3" or (data[0] == 0xFF and (data[1] & 0xE0) == 0xE0):  # MP3 / ADTS AAC
+        return True
+    if data[:4] in (b"OggS", b"fLaC", b"caff"):  # OGG / FLAC / Apple CAF
+        return True
+    return False
+
+
+_LOCAL_IPV4_NETS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+)
+_LOCAL_IPV6_NETS = (
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+)
+
+
+def _is_local_ip(host: str) -> bool:
+    if not host:
+        return False
+    if host in ("testclient", "localhost"):
+        return True
     try:
         ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local:
-            return
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if isinstance(ip, ipaddress.IPv4Address):
+            return any(ip in net for net in _LOCAL_IPV4_NETS)
+        return any(ip in net for net in _LOCAL_IPV6_NETS)
     except ValueError:
-        if host.endswith(".local"):
-            return
+        return host.endswith(".local")
+
+
+def _assert_local_network_client(
+    request: Request,
+    x_api_key: str = "",
+    require_api_key: bool = True,
+) -> None:
+    """Restricts feeder remote-control operations strictly to authorized clients on this local Wi-Fi/LAN.
+    Requires valid X-Api-Key (when require_api_key=True) and never blindly trusts spoofable leftmost X-Forwarded-For."""
+    if require_api_key or x_api_key:
+        _check_api_key(x_api_key)
+    if ALLOW_WAN_REMOTE_CONTROL:
+        return
+
+    direct_host = request.client.host if request.client else ""
+    xff_raw = request.headers.get("x-forwarded-for") or ""
+    xff_hops = [h.strip() for h in xff_raw.split(",") if h.strip()]
+
+    if direct_host in TRUSTED_PROXY_IPS and xff_hops:
+        effective_host = xff_hops[-1]
+    elif xff_hops:
+        # Reject if the direct peer is not local OR if the rightmost proxy-appended IP is WAN.
+        if not _is_local_ip(direct_host):
+            raise HTTPException(
+                status_code=403,
+                detail="Remote feeder control is restricted strictly to devices on the same local Wi-Fi network.",
+            )
+        effective_host = xff_hops[-1]
+    else:
+        effective_host = direct_host
+
+    if _is_local_ip(effective_host):
+        return
     raise HTTPException(
         status_code=403,
         detail="Remote feeder control is restricted strictly to devices on the same local Wi-Fi network.",
@@ -172,20 +284,28 @@ async def send_bird_push(
     sighting_id: str,
     base_url: str,
     user_id: Optional[str] = None,
+    thumb_url: Optional[str] = None,
+    include_anonymous: bool = True,
 ) -> bool:
     now_hour = time.localtime().tm_hour
     with get_conn() as conn:
         if user_id:
-            tokens = conn.execute(
-                "SELECT token, platform, quiet_start_hour, quiet_end_hour, token_type, apns_env FROM push_tokens WHERE user_id=? OR user_id=''",
-                (user_id,),
-            ).fetchall()
+            if include_anonymous:
+                tokens = conn.execute(
+                    "SELECT token, platform, quiet_start_hour, quiet_end_hour, token_type, apns_env FROM push_tokens WHERE user_id=? OR user_id=''",
+                    (user_id,),
+                ).fetchall()
+            else:
+                tokens = conn.execute(
+                    "SELECT token, platform, quiet_start_hour, quiet_end_hour, token_type, apns_env FROM push_tokens WHERE user_id=?",
+                    (user_id,),
+                ).fetchall()
         else:
             tokens = conn.execute(
                 "SELECT token, platform, quiet_start_hour, quiet_end_hour, token_type, apns_env FROM push_tokens"
             ).fetchall()
 
-    thumb_url = f"{base_url}/thumbs/{sighting_id}.jpg"
+    resolved_thumb_url = thumb_url or f"{base_url}/thumbs/{sighting_id}.jpg"
     title = f"Bird Spotted: {species}"
     body = f"{int(confidence * 100)}% match • {field_note}"
     expo_messages = []
@@ -212,7 +332,7 @@ async def send_bird_push(
                     "type": "bird_sighting",
                     "sighting_id": sighting_id,
                     "species": species,
-                    "image_url": thumb_url,
+                    "image_url": resolved_thumb_url,
                 },
             )
             if ok:
@@ -226,12 +346,12 @@ async def send_bird_push(
                     "mutableContent": True,
                     "title": title,
                     "body": body,
-                    "richContent": {"image": thumb_url},
+                    "richContent": {"image": resolved_thumb_url},
                     "data": {
                         "type": "bird_sighting",
                         "sighting_id": sighting_id,
                         "species": species,
-                        "image_url": thumb_url,
+                        "image_url": resolved_thumb_url,
                     },
                 }
             )
@@ -499,6 +619,93 @@ def showcase_gallery(response: Response):
     return {"count": len(items), "cache_ttl_sec": 300, "items": items}
 
 
+class InstagramCandidateRequest(BaseModel):
+    sighting_id: str
+    species: str
+    image_url: str
+    confidence: float = 0.0
+    media_type: str = "photo"
+    opt_in_consent: bool = False
+
+
+def _normalize_species_key(species: str) -> str:
+    return " ".join(species.strip().lower().split())
+
+
+@app.get("/api/v1/showcase/instagram/species")
+def list_instagram_featured_species():
+    """Returns all bird species already queued or published on the Instagram feed."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT species_key, display_species, sighting_id, image_url, confidence, status, ig_media_id, created_at, published_at
+            FROM instagram_feed_species
+            ORDER BY created_at DESC
+            """
+        ).fetchall()
+    return {"count": len(rows), "species": [dict(r) for r in rows]}
+
+
+@app.post("/api/v1/showcase/instagram/evaluate")
+def evaluate_instagram_candidate(
+    payload: InstagramCandidateRequest,
+    request: Request,
+    x_api_key: str = Header(default=""),
+):
+    """Discerns whether an uploaded sighting should be queued for the Instagram feed.
+    Strictly enforces: (1) explicit user opt-in consent, (2) photo-only, (3) >=85% confidence,
+    and (4) first-time species gate so no bird species is duplicated on the Instagram feed."""
+    _require_auth_or_api_key(request, x_api_key)
+    if not payload.opt_in_consent:
+        return {"eligible": False, "status": "rejected_no_consent", "reason": "User opt-in consent is required."}
+    if payload.media_type.lower() != "photo":
+        return {"eligible": False, "status": "rejected_media_type", "reason": "Only photo sightings are eligible for Instagram."}
+    if payload.confidence < 0.85:
+        return {"eligible": False, "status": "rejected_low_confidence", "reason": "Confidence below 85% showcase gate."}
+
+    species_key = _normalize_species_key(payload.species)
+    if not species_key or species_key in {"unknown", "unknown bird", "squirrel", "not a bird"}:
+        return {"eligible": False, "status": "rejected_species", "reason": "Invalid or non-bird species."}
+
+    now_ts = int(time.time())
+    with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT display_species, sighting_id, status, created_at FROM instagram_feed_species WHERE species_key = ?",
+            (species_key,),
+        ).fetchone()
+        if existing:
+            return {
+                "eligible": False,
+                "status": "already_featured",
+                "species": existing["display_species"],
+                "first_sighting_id": existing["sighting_id"],
+                "reason": f"'{existing['display_species']}' has already been featured on the Instagram feed.",
+            }
+        conn.execute(
+            """
+            INSERT INTO instagram_feed_species
+                (species_key, display_species, sighting_id, image_url, confidence, status, created_at)
+            VALUES (?, ?, ?, ?, ?, 'queued', ?)
+            """,
+            (species_key, payload.species.strip(), payload.sighting_id, payload.image_url, float(payload.confidence), now_ts),
+        )
+    return {
+        "eligible": True,
+        "status": "queued",
+        "species": payload.species.strip(),
+        "reason": f"First-ever '{payload.species.strip()}' sighting — queued for Instagram feed!",
+    }
+
+
+@app.get("/api/v1/system/shards")
+def get_database_shard_status():
+    """Reports active SQL engine & on-demand shard topology."""
+    from .sharding import shard_router
+
+    shard_router.reload_from_env()
+    return shard_router.status_report()
+
+
 @app.get("/support", response_class=HTMLResponse)
 def support_page():
     return HTMLResponse(
@@ -578,13 +785,28 @@ def toggle_dev_feature_flag(body: FlagTogglePayload):
 # ============================================================================
 # CROSS-PLATFORM USER ACCOUNTS & GOOGLE SSO (WEB PROD + NATIVE IPHONE APP)
 # ============================================================================
-def _set_session_cookie(response: Response, token: str) -> None:
+def _is_secure_cookie(request: Optional[Request] = None) -> bool:
+    env = os.getenv("APP_ENV", APP_ENV).strip().lower()
+    if env == "production":
+        return True
+    if request is not None:
+        proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").split(",")[0].strip().lower()
+        if proto == "https":
+            return True
+        host = (request.url.hostname or "").lower()
+        if env == "prod" and host and host not in ("localhost", "127.0.0.1", "testserver") and not host.endswith(".local"):
+            return True
+    return env == "prod" and request is None
+
+
+def _set_session_cookie(response: Response, token: str, request: Optional[Request] = None) -> None:
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
         max_age=SESSION_TTL_SEC,
         httponly=True,
         samesite="lax",
+        secure=_is_secure_cookie(request),
     )
 
 
@@ -614,14 +836,14 @@ class EmailSignupPayload(BaseModel):
 
 
 @app.post("/api/v1/auth/signup")
-def auth_signup(body: EmailSignupPayload, response: Response):
+def auth_signup(body: EmailSignupPayload, request: Request, response: Response):
     user, token = signup_with_email(
         email=body.email,
         password=body.password,
         display_name=body.display_name,
         device_label=body.device_label,
     )
-    _set_session_cookie(response, token)
+    _set_session_cookie(response, token, request)
     return {"status": "ok", "user": user, "token": token}
 
 
@@ -632,20 +854,25 @@ class EmailLoginPayload(BaseModel):
 
 
 @app.post("/api/v1/auth/login")
-def auth_login(body: EmailLoginPayload, response: Response):
+def auth_login(body: EmailLoginPayload, request: Request, response: Response):
     user, token = login_with_email(
         email=body.email,
         password=body.password,
         device_label=body.device_label,
     )
-    _set_session_cookie(response, token)
+    _set_session_cookie(response, token, request)
     return {"status": "ok", "user": user, "token": token}
 
 
 @app.post("/api/v1/auth/logout")
 def auth_logout(request: Request, response: Response):
     revoke_session(extract_session_token(request))
-    response.delete_cookie(SESSION_COOKIE_NAME)
+    response.delete_cookie(
+        SESSION_COOKIE_NAME,
+        httponly=True,
+        samesite="lax",
+        secure=_is_secure_cookie(request),
+    )
     return {"status": "logged_out"}
 
 
@@ -664,7 +891,7 @@ def auth_google_start(request: Request, platform: str = "web", redirect_scheme: 
 
 
 @app.get("/api/v1/auth/google/callback")
-async def auth_google_callback(code: str = "", state: str = "", error: str = ""):
+async def auth_google_callback(request: Request, code: str = "", state: str = "", error: str = ""):
     if error:
         raise HTTPException(status_code=400, detail=f"Google sign-in cancelled: {error}")
     if not code or not state:
@@ -672,11 +899,13 @@ async def auth_google_callback(code: str = "", state: str = "", error: str = "")
 
     user, token, meta = await complete_google_oauth_callback(code=code, state=state)
     if meta.get("platform") == "ios":
-        scheme = meta.get("redirect_scheme", "avianlens")
+        scheme = (meta.get("redirect_scheme") or "avianlens").strip().lower()
+        if scheme not in ALLOWED_REDIRECT_SCHEMES:
+            raise HTTPException(status_code=400, detail="Invalid redirect_scheme.")
         return RedirectResponse(url=f"{scheme}://auth/callback?token={token}", status_code=302)
 
     resp = RedirectResponse(url="/?auth=google_ok", status_code=302)
-    _set_session_cookie(resp, token)
+    _set_session_cookie(resp, token, request)
     return resp
 
 
@@ -686,9 +915,9 @@ class GoogleIdTokenPayload(BaseModel):
 
 
 @app.post("/api/v1/auth/google/id-token")
-async def auth_google_id_token(body: GoogleIdTokenPayload, response: Response):
+async def auth_google_id_token(body: GoogleIdTokenPayload, request: Request, response: Response):
     user, token = await verify_google_id_token(body.id_token, device_label=body.device_label)
-    _set_session_cookie(response, token)
+    _set_session_cookie(response, token, request)
     return {"status": "ok", "user": user, "token": token}
 
 
@@ -700,7 +929,7 @@ class AppleSignInPayload(BaseModel):
 
 
 @app.post("/api/v1/auth/apple")
-async def auth_apple_native(body: AppleSignInPayload, response: Response):
+async def auth_apple_native(body: AppleSignInPayload, request: Request, response: Response):
     """Native Sign in with Apple (ASAuthorizationAppleIDCredential identityToken -> verified session)."""
     user, token = await verify_apple_identity_token(
         identity_token=body.identity_token,
@@ -708,7 +937,7 @@ async def auth_apple_native(body: AppleSignInPayload, response: Response):
         email_hint=body.email,
         device_label=body.device_label,
     )
-    _set_session_cookie(response, token)
+    _set_session_cookie(response, token, request)
     return {"status": "ok", "user": user, "token": token}
 
 
@@ -721,12 +950,14 @@ def auth_apple_web_start(request: Request):
 @app.post("/api/v1/auth/apple/callback")
 async def auth_apple_web_callback(request: Request):
     form = await request.form()
+    state = str(form.get("state") or "").strip()
+    consume_apple_oauth_state(state)
     id_token = str(form.get("id_token") or "").strip()
     if not id_token:
         raise HTTPException(status_code=400, detail="Missing Apple identity token in callback.")
     user, token = await verify_apple_identity_token(identity_token=id_token, device_label="web_apple_sso")
     resp = RedirectResponse(url="/?auth=apple_ok", status_code=302)
-    _set_session_cookie(resp, token)
+    _set_session_cookie(resp, token, request)
     return resp
 
 
@@ -815,13 +1046,28 @@ def delete_user_account_gdpr(request: Request, response: Response):
     """GDPR Art. 17 Right to Erasure & Apple App Store Guideline 5.1.1(v) in-app account deletion."""
     user = _require_user(request)
     uid = user["id"]
+    owned_ids: list[str] = []
     with get_conn() as conn:
+        rows = conn.execute("SELECT id FROM sightings WHERE owner_user_id=?", (uid,)).fetchall()
+        owned_ids = [r["id"] for r in rows]
+        conn.execute("DELETE FROM sightings WHERE owner_user_id=?", (uid,))
         conn.execute("DELETE FROM user_life_list WHERE user_id=?", (uid,))
         conn.execute("DELETE FROM user_preferences WHERE user_id=?", (uid,))
-        conn.execute("DELETE FROM user_push_tokens WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM push_tokens WHERE user_id=?", (uid,))
         conn.execute("DELETE FROM user_sessions WHERE user_id=?", (uid,))
         conn.execute("DELETE FROM users WHERE id=?", (uid,))
-    response.delete_cookie(SESSION_COOKIE_NAME)
+    for sid in owned_ids:
+        safe_id = Path(sid).name
+        (IMG_DIR / f"{safe_id}.jpg").unlink(missing_ok=True)
+        (THUMB_DIR / f"{safe_id}.jpg").unlink(missing_ok=True)
+        for ext in ("m4a", "wav", "mp3", "aac"):
+            (AUDIO_DIR / f"{safe_id}.{ext}").unlink(missing_ok=True)
+    response.delete_cookie(
+        SESSION_COOKIE_NAME,
+        httponly=True,
+        samesite="lax",
+        secure=_is_secure_cookie(request),
+    )
     return {"ok": True, "deleted_user_id": uid}
 
 
@@ -954,6 +1200,15 @@ def upsert_user_life_list(request: Request, body: UserLifeListBatchPayload):
             if not sp:
                 continue
             eid = (item.id or f"ull-{uuid.uuid4().hex[:12]}").strip()
+            existing = conn.execute(
+                "SELECT user_id FROM user_life_list WHERE id=?",
+                (eid,),
+            ).fetchone()
+            if existing and existing["user_id"] != uid:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Life-list entry '{eid}' belongs to another user.",
+                )
             ts = int(item.timestamp or now)
             conn.execute(
                 """
@@ -974,6 +1229,7 @@ def upsert_user_life_list(request: Request, body: UserLifeListBatchPayload):
                     audio_duration_sec=excluded.audio_duration_sec,
                     favorite=excluded.favorite,
                     updated_at=excluded.updated_at
+                WHERE user_life_list.user_id = excluded.user_id
                 """,
                 (
                     eid,
@@ -1012,16 +1268,19 @@ def delete_user_life_list_entry(request: Request, entry_id: str):
 def get_experiments(
     request: Request,
     response: Response,
+    visitor_id: Optional[str] = None,
     avianlens_vid: Optional[str] = Cookie(default=None),
 ):
-    vid = avianlens_vid or uuid.uuid4().hex[:16]
-    if not avianlens_vid:
+    clean_q = (visitor_id or "").strip()[:64]
+    vid = clean_q or avianlens_vid or uuid.uuid4().hex[:16]
+    if not avianlens_vid or (clean_q and avianlens_vid != clean_q):
         response.set_cookie(
             key="avianlens_vid",
             value=vid,
             max_age=60 * 60 * 24 * 365,
             httponly=False,
             samesite="lax",
+            secure=_is_secure_cookie(request),
         )
     v_info = track_visitor(vid, request.headers.get("user-agent", ""))
     return {
@@ -1177,10 +1436,19 @@ def download_ota(filename: str, x_api_key: str = Header(default="")):
 # ============================================================================
 _USB_SERIAL_LOCK = __import__("threading").Lock()
 
+ESPRESSIF_USB_VIDS = {0x303A}
+USB_UART_BRIDGE_VIDS = {
+    0x10C4: "Silicon Labs CP210x",
+    0x1A86: "WCH CH340/CH341",
+    0x0403: "FTDI",
+    0x067B: "Prolific",
+}
+
 
 def _discover_esp32_usb_port(preferred_port: str = "") -> str:
-    """Auto-discovers the active ESP32-S3 USB-CDC port even while an iPhone is connected over USB.
-    Explicitly ignores Apple/iPhone USB devices (VID 0x05AC) and targets Espressif (VID 0x303A)."""
+    """Auto-discovers the active ESP32-S3 USB-CDC OR D6/D7 USB-to-UART bridge port even while an iPhone is connected.
+    Explicitly ignores Apple/iPhone USB devices (VID 0x05AC) and targets Espressif (0x303A) plus
+    standard USB-to-UART bridges (CP210x 0x10C4, CH340/CH341 0x1A86, FTDI 0x0403, Prolific 0x067B)."""
     import glob
 
     try:
@@ -1189,9 +1457,13 @@ def _discover_esp32_usb_port(preferred_port: str = "") -> str:
         ports = list(list_ports.comports())
         # 1. Exact Espressif USB VID (0x303A = ESP32-S3 native USB-CDC)
         for p in ports:
-            if getattr(p, "vid", None) == 0x303A and p.device:
+            if getattr(p, "vid", None) in ESPRESSIF_USB_VIDS and p.device:
                 return p.device
-        # 2. Any non-Apple /dev/cu.usbmodem* or /dev/ttyACM* reported by pyserial
+        # 2. Known USB-to-UART bridge VIDs (XIAO header pins D6/D7 -> CP210x / CH340 / FTDI / Prolific)
+        for p in ports:
+            if getattr(p, "vid", None) in USB_UART_BRIDGE_VIDS and p.device:
+                return p.device
+        # 3. Any non-Apple usbmodem / ttyACM / usbserial / ttyUSB reported by pyserial
         for p in ports:
             if getattr(p, "vid", None) == 0x05AC:
                 continue  # Skip Apple iPhone / iPad USB composite devices!
@@ -1199,7 +1471,7 @@ def _discover_esp32_usb_port(preferred_port: str = "") -> str:
             if "apple" in desc or "iphone" in desc or "bluetooth" in desc:
                 continue
             dev = getattr(p, "device", "") or ""
-            if "usbmodem" in dev or "ttyACM" in dev or "usbserial" in dev:
+            if any(tok in dev for tok in ("usbmodem", "ttyACM", "usbserial", "ttyUSB")):
                 return dev
     except PermissionError as exc:
         raise HTTPException(
@@ -1209,11 +1481,16 @@ def _discover_esp32_usb_port(preferred_port: str = "") -> str:
     except Exception:
         pass
 
-    # 3. Direct filesystem fallback
+    # 4. Direct filesystem fallback (native USB-C & USB-to-UART adapters)
     try:
         if preferred_port and os.path.exists(preferred_port):
             return preferred_port
-        matches = sorted(glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/ttyACM*"))
+        matches = sorted(
+            glob.glob("/dev/cu.usbmodem*")
+            + glob.glob("/dev/ttyACM*")
+            + glob.glob("/dev/cu.usbserial*")
+            + glob.glob("/dev/ttyUSB*")
+        )
         if matches:
             return matches[0]
     except PermissionError as exc:
@@ -1226,42 +1503,56 @@ def _discover_esp32_usb_port(preferred_port: str = "") -> str:
 
     raise HTTPException(
         status_code=404,
-        detail="ESP32-S3 USB port not found. Wait 2 seconds after replugging USB-C and try again.",
+        detail="ESP32-S3 USB port not found. Wait 2 seconds after replugging USB-C or D6/D7 USB-UART adapter and try again.",
     )
 
 
 @app.get("/api/v1/usb-ports")
-def list_dev_usb_ports(request: Request):
-    """Dev-only USB bench diagnostic showing ESP32-S3 port alongside connected iPhone."""
+def list_dev_usb_ports(request: Request, x_api_key: str = Header(default="")):
+    """Dev-only USB bench diagnostic showing native ESP32-S3 USB-C and D6/D7 USB-UART bridge ports."""
     if not get_flag("usb_snap_bench"):
         raise HTTPException(status_code=403, detail="USB Bench tools are disabled in Production.")
-    _assert_local_network_client(request)
+    _assert_local_network_client(request, x_api_key, require_api_key=False)
     esp_port = ""
+    bridge_port = ""
     devices = []
     try:
         from serial.tools import list_ports
 
         for p in list_ports.comports():
             vid = getattr(p, "vid", None)
-            is_esp = vid == 0x303A
+            dev = getattr(p, "device", "") or ""
+            is_native_esp = vid in ESPRESSIF_USB_VIDS
+            is_uart_bridge = vid in USB_UART_BRIDGE_VIDS
             is_apple = vid == 0x05AC
-            if is_esp and not esp_port:
-                esp_port = p.device
+            is_serial_fallback = (
+                not is_apple
+                and any(tok in dev for tok in ("usbserial", "ttyUSB"))
+            )
+            is_esp = is_native_esp or is_uart_bridge or is_serial_fallback
+            if is_native_esp and not esp_port:
+                esp_port = dev
+            elif (is_uart_bridge or is_serial_fallback) and not bridge_port:
+                bridge_port = dev
             devices.append(
                 {
-                    "device": p.device,
+                    "device": dev,
                     "description": getattr(p, "description", ""),
                     "vid": f"0x{vid:04X}" if vid else "",
                     "is_esp32": is_esp,
+                    "is_native_espressif": is_native_esp,
+                    "is_uart_bridge": is_uart_bridge or is_serial_fallback,
+                    "bridge_type": USB_UART_BRIDGE_VIDS.get(vid, ""),
                     "is_apple_device": is_apple,
                 }
             )
     except Exception:
         pass
+    selected_port = esp_port or bridge_port
     return {
         "usb_snap_enabled": True,
-        "esp32_port": esp_port,
-        "esp32_detected": bool(esp_port),
+        "esp32_port": selected_port,
+        "esp32_detected": bool(selected_port),
         "ports": devices,
     }
 
@@ -1269,12 +1560,18 @@ def list_dev_usb_ports(request: Request):
 def _capture_usb_jpeg_with_retry(preferred_port: str) -> bytes:
     """Reads a single JPEG over ESP32-S3 USB-CDC safely across unplug/replug cycles."""
     import re
-    import serial
 
     last_err = "Unknown USB capture failure"
     with _USB_SERIAL_LOCK:
         for attempt in range(2):
             port = _discover_esp32_usb_port(preferred_port)
+            try:
+                import serial
+            except ImportError as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"pyserial is not installed on this server ({exc}).",
+                )
             raw = b""
             ser = None
             try:
@@ -1348,14 +1645,15 @@ async def usb_snap_from_esp32(
     force: bool = False,
     port: str = "",
     device_id: str = "feeder-01",
+    x_api_key: str = Header(default=""),
 ):
-    """Dev-only: Captures a live JPEG from XIAO ESP32-S3 Sense over USB-C (even while iPhone is connected)."""
+    """Dev-only: Captures a live JPEG from XIAO ESP32-S3 Sense over USB-C or D6/D7 USB-UART."""
     if not get_flag("usb_snap_bench"):
         raise HTTPException(
             status_code=403,
             detail="USB Snap is a Dev Bench feature and is disabled in Production.",
         )
-    _assert_local_network_client(request)
+    _assert_local_network_client(request, x_api_key, require_api_key=False)
     img_bytes = _capture_usb_jpeg_with_retry(port)
 
     now = int(time.time())
@@ -1445,8 +1743,13 @@ class PromotePreviewPayload(BaseModel):
 
 
 @app.post("/api/v1/sightings/promote")
-def promote_rejected_preview(body: PromotePreviewPayload):
+def promote_rejected_preview(
+    body: PromotePreviewPayload,
+    request: Request,
+    x_api_key: str = Header(default=""),
+):
     """Lets user manually save a bench preview photo that fell below the 85% auto-accept gate."""
+    _require_auth_or_api_key(request, x_api_key)
     img_path = IMG_DIR / f"{Path(body.sighting_id).name}.jpg"
     if not img_path.exists():
         raise HTTPException(status_code=404, detail="Preview image not found")
@@ -1492,10 +1795,27 @@ class UsbProvisionPayload(BaseModel):
 
 
 @app.post("/api/v1/usb-provision")
-def usb_provision_esp32(body: UsbProvisionPayload):
-    import serial
+def usb_provision_esp32(
+    body: UsbProvisionPayload,
+    request: Request,
+    x_api_key: str = Header(default=""),
+):
+    if not get_flag("usb_snap_bench"):
+        raise HTTPException(
+            status_code=403,
+            detail="USB Provisioning is a Dev Bench feature and is disabled in Production.",
+        )
+    _require_auth_or_api_key(request, x_api_key)
+    _assert_local_network_client(request, x_api_key, require_api_key=False)
 
     port = _discover_esp32_usb_port(body.port)
+    try:
+        import serial
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"pyserial is not installed on this server ({exc}).",
+        )
 
     payload = json.dumps(
         {
@@ -1567,7 +1887,7 @@ def web_ble_setup_page(request: Request):
   <input id="ssid" placeholder="Home 2.4 GHz Wi-Fi SSID (case-sensitive)" required>
   <input id="pass" type="password" placeholder="Wi-Fi Password">
   <input id="api" value="{default_api}" placeholder="Backend URL">
-  <input id="key" value="{API_KEY}" placeholder="API Key">
+  <input id="key" type="password" value="" placeholder="Enter Feeder API Key">
   <input id="pop" value="BIRD-2026" placeholder="Proof-of-Possession PIN">
   <input id="dev" value="feeder-01" placeholder="Device ID">
   <button onclick="sendOverUsb()">Send Wi-Fi Over USB Cable (Fastest)</button>
@@ -1585,12 +1905,13 @@ async function sendOverUsb() {{
   if (!ssid) {{ alert("Enter your 2.4 GHz Wi-Fi name first!"); return; }}
   log("Sending Wi-Fi credentials over USB-C (~5-10s)...");
   try {{
+    const apiKey = document.getElementById("key").value.trim();
     const res = await fetch("/api/v1/usb-provision", {{
-      method: "POST", headers: {{ "Content-Type": "application/json" }},
+      method: "POST", headers: {{ "Content-Type": "application/json", "X-Api-Key": apiKey }},
       body: JSON.stringify({{
         ssid, pass_: document.getElementById("pass").value,
         api_url: document.getElementById("api").value.trim().replace(/\\/$/, ""),
-        api_key: document.getElementById("key").value.trim(),
+        api_key: apiKey,
         pop: document.getElementById("pop").value.trim(),
         device_id: document.getElementById("dev").value.trim(),
       }})
@@ -1638,8 +1959,8 @@ async def ingest_frame(
     x_fw_version: str = Header(default="unknown"),
 ):
     _check_api_key(x_api_key)
-    img_bytes = await request.body()
-    if len(img_bytes) < 500:
+    img_bytes = await _read_bounded_body(request)
+    if len(img_bytes) < 500 or not _is_valid_image_bytes(img_bytes, require_jpeg=True):
         raise HTTPException(status_code=400, detail="Empty or corrupt JPEG payload")
 
     now = int(time.time())
@@ -1719,24 +2040,26 @@ async def ingest_frame(
             (x_device_id,),
         ).fetchone()
 
-        is_visual_dup = False
-        if recent_hash_row and (now - recent_hash_row["timestamp"]) < 60:
-            if hamming_distance_hex(recent_hash_row["dhash_hex"], cls_out.dhash_hex) <= DHASH_MAX_HAMMING:
-                is_visual_dup = True
+    is_visual_dup = False
+    if recent_hash_row and (now - recent_hash_row["timestamp"]) < 60:
+        if hamming_distance_hex(recent_hash_row["dhash_hex"], cls_out.dhash_hex) <= DHASH_MAX_HAMMING:
+            is_visual_dup = True
 
-        should_notify = (
-            llm.is_bird
-            and cls_out.confidence >= min_conf
-            and not is_visual_dup
-            and (now - last_same_species) >= COOLDOWN_SEC
+    should_notify = (
+        llm.is_bird
+        and cls_out.confidence >= min_conf
+        and not is_visual_dup
+        and (now - last_same_species) >= COOLDOWN_SEC
+    )
+
+    # DB connection is released BEFORE outbound APNs/Expo network I/O
+    notified_ok = False
+    if should_notify:
+        notified_ok = await send_bird_push(
+            llm.verified_species, cls_out.confidence, llm.field_note, sighting_id, base_url
         )
 
-        notified_ok = False
-        if should_notify:
-            notified_ok = await send_bird_push(
-                llm.verified_species, cls_out.confidence, llm.field_note, sighting_id, base_url
-            )
-
+    with get_conn() as conn:
         conn.execute(
             """
             INSERT INTO sightings (
@@ -1857,7 +2180,13 @@ class SightingUpdatePayload(BaseModel):
 
 
 @app.patch("/api/v1/sightings/{sighting_id}")
-def update_sighting(sighting_id: str, body: SightingUpdatePayload):
+def update_sighting(
+    sighting_id: str,
+    body: SightingUpdatePayload,
+    request: Request,
+    x_api_key: str = Header(default=""),
+):
+    user = _require_auth_or_api_key(request, x_api_key)
     updates = []
     params = []
     if body.species is not None:
@@ -1871,20 +2200,38 @@ def update_sighting(sighting_id: str, body: SightingUpdatePayload):
         params.append(body.user_notes.strip())
     if not updates:
         return {"status": "noop"}
-    params.append(sighting_id)
     with get_conn() as conn:
-        cur = conn.execute(f"UPDATE sightings SET {', '.join(updates)} WHERE id=?", params)
-        if cur.rowcount == 0:
+        existing = conn.execute(
+            "SELECT owner_user_id FROM sightings WHERE id=?",
+            (sighting_id,),
+        ).fetchone()
+        if not existing:
             raise HTTPException(status_code=404, detail="Sighting not found")
+        owner = (existing["owner_user_id"] or "").strip()
+        if user and owner and owner != user["id"]:
+            raise HTTPException(status_code=403, detail="Not authorized to modify another user's sighting.")
+        params.append(sighting_id)
+        conn.execute(f"UPDATE sightings SET {', '.join(updates)} WHERE id=?", params)
     return {"status": "updated"}
 
 
 @app.delete("/api/v1/sightings/{sighting_id}")
-def delete_sighting(sighting_id: str):
+def delete_sighting(
+    sighting_id: str,
+    request: Request,
+    x_api_key: str = Header(default=""),
+):
+    user = _require_auth_or_api_key(request, x_api_key)
     with get_conn() as conn:
-        row = conn.execute("SELECT image_path, thumb_path, audio_path FROM sightings WHERE id=?", (sighting_id,)).fetchone()
+        row = conn.execute(
+            "SELECT image_path, thumb_path, audio_path, owner_user_id FROM sightings WHERE id=?",
+            (sighting_id,),
+        ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Sighting not found")
+        owner = (row["owner_user_id"] or "").strip()
+        if user and owner and owner != user["id"]:
+            raise HTTPException(status_code=403, detail="Not authorized to delete another user's sighting.")
         conn.execute("DELETE FROM sightings WHERE id=?", (sighting_id,))
     safe_id = Path(sighting_id).name
     (IMG_DIR / f"{safe_id}.jpg").unlink(missing_ok=True)
@@ -1899,28 +2246,39 @@ def get_lifelist():
     with get_conn() as conn:
         rows = conn.execute(
             """
-            SELECT COALESCE(user_corrected_species, verified_species) AS species,
-                   COUNT(*) AS visits,
-                   SUM(CASE WHEN COALESCE(media_type, 'photo') = 'photo' THEN 1 ELSE 0 END) AS seen_count,
-                   SUM(CASE WHEN COALESCE(media_type, 'photo') = 'audio' THEN 1 ELSE 0 END) AS heard_count,
-                   MIN(timestamp) AS first_seen,
-                   MAX(timestamp) AS last_seen,
-                   MAX(classifier_confidence) AS best_confidence,
-                   SUM(COALESCE(favorite, 0)) AS favorites,
-                   (SELECT image_path FROM sightings s2
+            WITH grouped AS (
+                SELECT COALESCE(user_corrected_species, verified_species) AS species,
+                       COUNT(*) AS visits,
+                       SUM(CASE WHEN COALESCE(media_type, 'photo') = 'photo' THEN 1 ELSE 0 END) AS seen_count,
+                       SUM(CASE WHEN COALESCE(media_type, 'photo') = 'audio' THEN 1 ELSE 0 END) AS heard_count,
+                       MIN(timestamp) AS first_seen,
+                       MAX(timestamp) AS last_seen,
+                       MAX(classifier_confidence) AS best_confidence,
+                       SUM(COALESCE(favorite, 0)) AS favorites
+                FROM sightings
+                WHERE is_bird = 1
+                GROUP BY COALESCE(user_corrected_species, verified_species)
+            )
+            SELECT g.species,
+                   g.visits,
+                   g.seen_count,
+                   g.heard_count,
+                   g.first_seen,
+                   g.last_seen,
+                   g.best_confidence,
+                   g.favorites,
+                   (SELECT s2.image_path FROM sightings s2
                     WHERE s2.is_bird = 1
                       AND COALESCE(s2.media_type, 'photo') = 'photo'
-                      AND COALESCE(s2.user_corrected_species, s2.verified_species) = COALESCE(s1.user_corrected_species, s1.verified_species)
+                      AND COALESCE(s2.user_corrected_species, s2.verified_species) = g.species
                     ORDER BY s2.classifier_confidence DESC, s2.timestamp DESC LIMIT 1) AS best_image,
-                   (SELECT audio_path FROM sightings s3
+                   (SELECT s3.audio_path FROM sightings s3
                     WHERE s3.is_bird = 1
                       AND COALESCE(s3.media_type, 'photo') = 'audio'
-                      AND COALESCE(s3.user_corrected_species, s3.verified_species) = COALESCE(s1.user_corrected_species, s1.verified_species)
+                      AND COALESCE(s3.user_corrected_species, s3.verified_species) = g.species
                     ORDER BY s3.timestamp DESC LIMIT 1) AS latest_audio
-            FROM sightings s1
-            WHERE is_bird = 1
-            GROUP BY species
-            ORDER BY visits DESC, last_seen DESC
+            FROM grouped g
+            ORDER BY g.visits DESC, g.last_seen DESC
             """
         ).fetchall()
     return [dict(r) for r in rows]
@@ -1936,9 +2294,9 @@ async def identify_bird_audio(
     region: str = "USA / NC",
 ):
     """Identifies a recorded bird song/call (m4a/wav) using Gemini 2.5 Flash or graceful fallback."""
-    audio_bytes = await request.body()
-    if len(audio_bytes) < 256:
-        raise HTTPException(status_code=400, detail="Audio clip is empty or too short.")
+    audio_bytes = await _read_bounded_body(request)
+    if len(audio_bytes) < 256 or not _is_valid_audio_bytes(audio_bytes):
+        raise HTTPException(status_code=400, detail="Audio clip is empty, too short, or invalid audio format.")
     content_type = (request.headers.get("content-type") or "audio/mp4").split(";")[0].strip()
     if not content_type.startswith("audio/"):
         content_type = "audio/mp4"
@@ -1973,9 +2331,9 @@ async def create_audio_sighting(
     device_id: str = "iphone-field-mic",
 ):
     """Saves an on-the-go bird song recording straight to Sightings & Life List."""
-    audio_bytes = await request.body()
-    if len(audio_bytes) < 128:
-        raise HTTPException(status_code=400, detail="Audio clip is empty or too short.")
+    audio_bytes = await _read_bounded_body(request)
+    if len(audio_bytes) < 128 or not _is_valid_audio_bytes(audio_bytes):
+        raise HTTPException(status_code=400, detail="Audio clip is empty, too short, or invalid audio format.")
 
     content_type = (request.headers.get("content-type") or "audio/mp4").split(";")[0].strip()
     ext = "wav" if "wav" in content_type else "m4a"
@@ -2007,6 +2365,8 @@ async def create_audio_sighting(
 
     now = int(time.time())
     audio_url = f"/audio/{sighting_id}.{ext}"
+    user = get_current_user(request)
+    owner_id = user["id"] if user else ""
     with get_conn() as conn:
         conn.execute(
             """
@@ -2015,9 +2375,9 @@ async def create_audio_sighting(
                 dhash_hex, taxon_class, classifier_species, classifier_confidence, top3_json,
                 verified_species, is_bird, plumage_notes, behavior, field_note, seed_low,
                 user_corrected_species, notified, favorite, user_notes,
-                media_type, audio_path, audio_duration_sec, location_label
+                media_type, audio_path, audio_duration_sec, location_label, owner_user_id
             ) VALUES (?, ?, ?, '', '', 'audio_field_catch', 0, '', 'aves', ?, ?, ?, ?, 1,
-                      ?, ?, ?, 0, NULL, 0, 0, ?, 'audio', ?, ?, ?)
+                      ?, ?, ?, 0, NULL, 0, 0, ?, 'audio', ?, ?, ?, ?)
             """,
             (
                 sighting_id,
@@ -2034,6 +2394,7 @@ async def create_audio_sighting(
                 audio_url,
                 float(duration_sec),
                 location_label.strip() or "On the Go",
+                owner_id,
             ),
         )
 
@@ -2065,9 +2426,9 @@ async def capture_mobile_bird_photo(
     if not get_flag("phone_camera_capture"):
         raise HTTPException(status_code=403, detail="Phone camera bird capture is disabled by feature flag.")
 
-    img_bytes = await request.body()
-    if len(img_bytes) < 500:
-        raise HTTPException(status_code=400, detail="Photo payload is empty or invalid.")
+    img_bytes = await _read_bounded_body(request)
+    if len(img_bytes) < 500 or not _is_valid_image_bytes(img_bytes):
+        raise HTTPException(status_code=400, detail="Photo payload is empty or invalid image format.")
 
     now = int(time.time())
     sighting_id = f"cam-{uuid.uuid4().hex[:10]}"
@@ -2336,16 +2697,23 @@ class PushTestPayload(BaseModel):
 
 
 @app.post("/api/v1/push/test")
-async def trigger_test_push(request: Request, body: PushTestPayload = PushTestPayload()):
-    user = get_current_user(request)
+async def trigger_test_push(
+    request: Request,
+    body: Optional[PushTestPayload] = None,
+    x_api_key: str = Header(default=""),
+):
+    user = _require_auth_or_api_key(request, x_api_key)
+    payload = body or PushTestPayload()
     base_url = PUBLIC_BASE_URL or str(request.base_url).rstrip("/")
     sent = await send_bird_push(
-        species=body.species,
-        confidence=body.confidence,
-        field_note=body.field_note,
+        species=payload.species,
+        confidence=payload.confidence,
+        field_note=payload.field_note,
         sighting_id="sample-cardinal",
         base_url=base_url,
         user_id=user["id"] if user else None,
+        thumb_url=f"{base_url}/static/samples/cardinal.jpg",
+        include_anonymous=(user is None),
     )
     return {
         "status": "sent" if sent else "not_sent",

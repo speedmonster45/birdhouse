@@ -158,4 +158,20 @@ extension PushNotificationManager: UNUserNotificationCenterDelegate {
     ) {
         completionHandler([.banner, .sound, .list])
     }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let action = response.notification.request.content.userInfo["action"] as? String
+        if action == "open_audio_scanner" {
+            Task { @MainActor in
+                AudioScannerLaunchCoordinator.shared.triggerScanner(autoStart: true)
+                completionHandler()
+            }
+        } else {
+            completionHandler()
+        }
+    }
 }

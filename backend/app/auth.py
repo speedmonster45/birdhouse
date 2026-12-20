@@ -17,9 +17,24 @@ from app.db import ensure_column, get_conn
 
 SESSION_COOKIE_NAME = "avianlens_session"
 SESSION_TTL_SEC = 60 * 60 * 24 * 30  # 30 days
+ALLOWED_REDIRECT_SCHEMES = {"avianlens"}
 
 # Short-lived in-memory OAuth CSRF state store: state -> {platform, redirect_scheme, created_at}
 _OAUTH_STATES: dict[str, dict] = {}
+
+
+def _is_claim_true(val: object) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        return val.strip().lower() in ("true", "1")
+    return False
+
+
+def _purge_expired_oauth_states(now: Optional[float] = None) -> None:
+    ts = now if now is not None else time.time()
+    for k in [k for k, v in _OAUTH_STATES.items() if ts - v.get("created_at", 0) > 600]:
+        _OAUTH_STATES.pop(k, None)
 
 
 def get_google_client_id() -> str:
@@ -220,14 +235,28 @@ def upsert_google_user(
     display_name: str,
     avatar_url: str = "",
     device_label: str = "google_sso",
+    email_verified: bool = False,
 ) -> tuple[dict, str]:
     clean_email = email.strip().lower()
     now = int(time.time())
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT * FROM users WHERE google_sub=? OR email=?",
-            (google_sub, clean_email),
+            "SELECT * FROM users WHERE google_sub=?",
+            (google_sub,),
         ).fetchone()
+        if not row:
+            existing_by_email = conn.execute(
+                "SELECT * FROM users WHERE email=?",
+                (clean_email,),
+            ).fetchone()
+            if existing_by_email:
+                if not email_verified:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Cannot link an unverified Google email to an existing account.",
+                    )
+                row = existing_by_email
+
         if row:
             conn.execute(
                 """
@@ -260,6 +289,13 @@ def is_google_sso_configured() -> bool:
 
 
 def build_google_authorize_url(request: Request, platform: str = "web", redirect_scheme: str = "avianlens") -> str:
+    scheme = (redirect_scheme or "").strip().lower()
+    if scheme not in ALLOWED_REDIRECT_SCHEMES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid redirect_scheme '{redirect_scheme}'. Allowed schemes: {sorted(ALLOWED_REDIRECT_SCHEMES)}.",
+        )
+
     client_id = get_google_client_id()
     if not is_google_sso_configured():
         raise HTTPException(
@@ -269,15 +305,15 @@ def build_google_authorize_url(request: Request, platform: str = "web", redirect
 
     # Purge expired states (>10 min)
     now = time.time()
-    for k in [k for k, v in _OAUTH_STATES.items() if now - v["created_at"] > 600]:
-        _OAUTH_STATES.pop(k, None)
+    _purge_expired_oauth_states(now)
 
     state = secrets.token_urlsafe(24)
     base = _resolve_auth_base_url(request)
     callback_url = f"{base}/api/v1/auth/google/callback"
     _OAUTH_STATES[state] = {
+        "provider": "google",
         "platform": platform,
-        "redirect_scheme": redirect_scheme,
+        "redirect_scheme": scheme,
         "callback_url": callback_url,
         "created_at": now,
     }
@@ -328,6 +364,7 @@ async def complete_google_oauth_callback(code: str, state: str) -> tuple[dict, s
 
     sub = str(info.get("sub", "")).strip()
     email = str(info.get("email", "")).strip()
+    email_verified = _is_claim_true(info.get("email_verified"))
     name = str(info.get("name", "")).strip()
     picture = str(info.get("picture", "")).strip()
     if not sub or not email:
@@ -339,6 +376,7 @@ async def complete_google_oauth_callback(code: str, state: str) -> tuple[dict, s
         display_name=name,
         avatar_url=picture,
         device_label=f"google_{meta['platform']}",
+        email_verified=email_verified,
     )
     return user, session_token, meta
 
@@ -356,11 +394,19 @@ async def verify_google_id_token(id_token: str, device_label: str = "ios_google_
         raise HTTPException(status_code=401, detail="Google token audience mismatch.")
     sub = str(info.get("sub", "")).strip()
     email = str(info.get("email", "")).strip()
+    email_verified = _is_claim_true(info.get("email_verified"))
     name = str(info.get("name", "")).strip()
     picture = str(info.get("picture", "")).strip()
     if not sub or not email:
         raise HTTPException(status_code=400, detail="Google ID token missing sub/email.")
-    return upsert_google_user(sub, email, name, picture, device_label=device_label)
+    return upsert_google_user(
+        sub,
+        email,
+        name,
+        picture,
+        device_label=device_label,
+        email_verified=email_verified,
+    )
 
 
 def upsert_apple_user(
@@ -368,14 +414,28 @@ def upsert_apple_user(
     email: str = "",
     display_name: str = "",
     device_label: str = "ios_apple_sso",
+    email_verified: bool = False,
 ) -> tuple[dict, str]:
     clean_email = email.strip().lower() if email else f"apple-{apple_sub[:12]}@privaterelay.appleid.com"
     now = int(time.time())
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT * FROM users WHERE apple_sub=? OR email=?",
-            (apple_sub, clean_email),
+            "SELECT * FROM users WHERE apple_sub=?",
+            (apple_sub,),
         ).fetchone()
+        if not row and email:
+            existing_by_email = conn.execute(
+                "SELECT * FROM users WHERE email=?",
+                (clean_email,),
+            ).fetchone()
+            if existing_by_email:
+                if not email_verified:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Cannot link an unverified Apple email to an existing account.",
+                    )
+                row = existing_by_email
+
         if row:
             conn.execute(
                 """
@@ -450,14 +510,17 @@ async def verify_apple_identity_token(
         raise HTTPException(status_code=401, detail=f"Apple token verification failed: {exc}")
 
     sub = str(claims.get("sub", "")).strip()
-    email = str(claims.get("email", "") or email_hint or "").strip()
+    # Never trust client-supplied email_hint for account lookup or linking; use only verified JWT claims.
+    token_email = str(claims.get("email", "") or "").strip()
+    token_email_verified = bool(token_email) and _is_claim_true(claims.get("email_verified"))
     if not sub:
         raise HTTPException(status_code=400, detail="Apple token missing subject identifier.")
     return upsert_apple_user(
         apple_sub=sub,
-        email=email,
+        email=token_email,
         display_name=full_name,
         device_label=device_label,
+        email_verified=token_email_verified,
     )
 
 
@@ -468,10 +531,17 @@ def build_apple_web_authorize_url(request: Request) -> str:
             status_code=503,
             detail="Sign in with Apple on Web requires APPLE_WEB_SERVICE_ID (native iPhone Sign in with Apple works immediately!).",
         )
+    now = time.time()
+    _purge_expired_oauth_states(now)
     state = secrets.token_urlsafe(24)
     base = _resolve_auth_base_url(request)
     callback_url = f"{base}/api/v1/auth/apple/callback"
-    _OAUTH_STATES[state] = {"platform": "web", "callback_url": callback_url, "created_at": time.time()}
+    _OAUTH_STATES[state] = {
+        "provider": "apple",
+        "platform": "web",
+        "callback_url": callback_url,
+        "created_at": now,
+    }
     params = urllib.parse.urlencode(
         {
             "client_id": service_id,
@@ -483,3 +553,16 @@ def build_apple_web_authorize_url(request: Request) -> str:
         }
     )
     return f"https://appleid.apple.com/auth/authorize?{params}"
+
+
+def consume_apple_oauth_state(state: str) -> dict:
+    """Validates and consumes a single-use OAuth CSRF state for Apple Web callback."""
+    clean_state = (state or "").strip()
+    _purge_expired_oauth_states()
+    meta = _OAUTH_STATES.pop(clean_state, None) if clean_state else None
+    if not meta or meta.get("provider") != "apple":
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid or expired Apple sign-in state. Please try again.",
+        )
+    return meta

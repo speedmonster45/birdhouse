@@ -30,7 +30,9 @@ final class BLEProvisioningManager: NSObject, ObservableObject {
     private var central: CBCentralManager!
     private var targetPeripheral: CBPeripheral?
     private var configChar: CBCharacteristic?
+    private var statusChar: CBCharacteristic?
     private var pendingPayload: BLEConfigPayload?
+    private var hasWrittenPayload = false
     private var onProvisionSuccess: ((BLEConfigPayload, String) -> Void)?
 
     override init() {
@@ -61,6 +63,9 @@ final class BLEProvisioningManager: NSObject, ObservableObject {
 
         self.pendingPayload = payload
         self.onProvisionSuccess = onSuccess
+        self.configChar = nil
+        self.statusChar = nil
+        self.hasWrittenPayload = false
         self.didSucceed = false
         self.connectedFeederIP = nil
         self.isBusy = true
@@ -86,6 +91,8 @@ final class BLEProvisioningManager: NSObject, ObservableObject {
         }
         targetPeripheral = nil
         configChar = nil
+        statusChar = nil
+        hasWrittenPayload = false
         isBusy = false
     }
 
@@ -107,7 +114,16 @@ final class BLEProvisioningManager: NSObject, ObservableObject {
             stop()
             return
         }
-        appendLog("Sending home 2.4 GHz Wi-Fi & local hub config to \(peripheral.name ?? "feeder")...")
+
+        let maxWriteLength = peripheral.maximumWriteValueLength(for: .withResponse)
+        if data.count > maxWriteLength {
+            appendLog("ERROR: Config payload (\(data.count) bytes) exceeds BLE MTU write limit (\(maxWriteLength) bytes). Shorten SSID, password, hub URL, or API key, or use SoftAP fallback.")
+            stop()
+            return
+        }
+
+        hasWrittenPayload = true
+        appendLog("Sending home 2.4 GHz Wi-Fi & local hub config (\(data.count)B / max \(maxWriteLength)B) to \(peripheral.name ?? "feeder")...")
         peripheral.writeValue(data, for: ch, type: .withResponse)
     }
 }
@@ -195,20 +211,76 @@ extension BLEProvisioningManager: CBPeripheralDelegate {
                 self.stop()
                 return
             }
+            var discoveredStatus: CBCharacteristic?
+            var discoveredConfig: CBCharacteristic?
             for ch in service.characteristics ?? [] {
                 if ch.uuid == Self.statusCharUUID {
-                    peripheral.setNotifyValue(true, for: ch)
+                    discoveredStatus = ch
                 } else if ch.uuid == Self.configCharUUID {
-                    self.configChar = ch
+                    discoveredConfig = ch
                 }
             }
+            guard let statusCh = discoveredStatus, let configCh = discoveredConfig else {
+                self.appendLog("ERROR: Required AvianLens GATT characteristics (config/status) were not found.")
+                self.stop()
+                return
+            }
+            self.statusChar = statusCh
+            self.configChar = configCh
+            self.appendLog("Subscribing to feeder status notifications before sending config...")
+            // Per PROTOCOL_CONTRACT §1: wait for didUpdateNotificationStateFor before writing config JSON.
+            peripheral.setNotifyValue(true, for: statusCh)
+        }
+    }
+
+    nonisolated func peripheral(
+        _ peripheral: CBPeripheral,
+        didUpdateNotificationStateFor characteristic: CBCharacteristic,
+        error: Error?
+    ) {
+        guard characteristic.uuid == Self.statusCharUUID else { return }
+        let isNotifying = characteristic.isNotifying
+        Task { @MainActor in
+            if let error {
+                self.appendLog("ERROR: Status notification subscribe failed: \(error.localizedDescription)")
+                self.stop()
+                return
+            }
+            guard isNotifying else {
+                self.appendLog("ERROR: Feeder status notifications were not enabled.")
+                self.stop()
+                return
+            }
+            guard !self.hasWrittenPayload else { return }
             self.writePendingPayload()
         }
     }
 
+    nonisolated func peripheral(
+        _ peripheral: CBPeripheral,
+        didWriteValueFor characteristic: CBCharacteristic,
+        error: Error?
+    ) {
+        guard characteristic.uuid == Self.configCharUUID else { return }
+        Task { @MainActor in
+            if let error {
+                self.appendLog("ERROR: BLE config write failed: \(error.localizedDescription)")
+                self.stop()
+                return
+            }
+            self.appendLog("Config payload acknowledged by feeder. Waiting for Wi-Fi status...")
+        }
+    }
+
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard characteristic.uuid == Self.statusCharUUID,
-              let data = characteristic.value,
+        guard characteristic.uuid == Self.statusCharUUID else { return }
+        if let error {
+            Task { @MainActor in
+                self.appendLog("Status notification read error: \(error.localizedDescription)")
+            }
+            return
+        }
+        guard let data = characteristic.value,
               let msg = String(data: data, encoding: .utf8) else { return }
         Task { @MainActor in
             self.appendLog("Feeder → \(msg)")

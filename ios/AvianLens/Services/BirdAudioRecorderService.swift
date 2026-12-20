@@ -19,7 +19,7 @@ struct CapturedBirdRecording {
 private final class BirdSoundResultsObserver: NSObject, SNResultsObserving {
     var onDetection: ((String, Double) -> Void)?
 
-    private static let birdKeywords = [
+    static let birdKeywords = [
         "bird", "chirp", "tweet", "crow", "owl", "duck", "goose", "pigeon", "dove",
         "rooster", "fowl", "squawk", "coo", "caw", "songbird", "woodpecker"
     ]
@@ -34,6 +34,41 @@ private final class BirdSoundResultsObserver: NSObject, SNResultsObserving {
             }
         }
     }
+}
+
+private final class BirdFileSoundResultsObserver: NSObject, SNResultsObserving {
+    private(set) var maxBirdConfidence: Double = 0
+    private(set) var detectedLabels: Set<String> = []
+    private(set) var failureError: Error?
+
+    func request(_ request: SNRequest, didProduce result: SNResult) {
+        guard let cls = result as? SNClassificationResult else { return }
+        for item in cls.classifications.prefix(5) {
+            let lower = item.identifier.lowercased()
+            if BirdSoundResultsObserver.birdKeywords.contains(where: { lower.contains($0) }) && item.confidence >= 0.15 {
+                maxBirdConfidence = max(maxBirdConfidence, item.confidence)
+                let pretty = item.identifier.replacingOccurrences(of: "_", with: " ").capitalized
+                detectedLabels.insert(pretty)
+                return
+            }
+        }
+    }
+
+    func request(_ request: SNRequest, didFailWithError error: Error) {
+        failureError = error
+    }
+}
+
+private struct WatchAudioAnalysisOutput: Sendable {
+    let durationSec: Double
+    let dominantFreqHz: Double
+    let bandwidthHz: Double
+    let tonality: Double
+    let soundAnalysisBirdConfidence: Double
+    let detectedSoundLabels: [String]
+    let spectrumBars: [Float]
+    let offlineCandidates: [Top3Candidate]
+    let warningMessage: String?
 }
 
 /// On-the-go Bird Song Recorder with real-time FFT spectrogram, Apple SoundAnalysis bird detection,
@@ -74,6 +109,7 @@ final class BirdAudioRecorderService: NSObject, ObservableObject {
 
     private var audioPlayer: AVAudioPlayer?
     private var playbackTimer: Timer?
+    private var watchAnalysisTask: Task<Void, Never>?
 
     static var recordingsDirectory: URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -88,25 +124,179 @@ final class BirdAudioRecorderService: NSObject, ObservableObject {
         recordingsDirectory.appendingPathComponent(filename)
     }
 
-    /// Loads an .m4a bird song clip transferred from the companion Apple Watch app so
-    /// the user can play it back, run Hub AI Check, and add it straight to their Life List.
+    /// Loads and analyzes an .m4a bird song clip transferred from the companion Apple Watch app
+    /// using real on-device AVAudioFile + vDSP FFT acoustic extraction and Apple SoundAnalysis
+    /// (`SNAudioFileAnalyzer`), scored against `BirdCatalog`.
     func importWatchRecording(fileURL: URL, durationSec: Double) {
+        watchAnalysisTask?.cancel()
+        stopPlayback()
+        errorMessage = nil
+        latestRecording = nil
+        liveBirdDetected = false
+        liveBirdConfidence = 0
+        peakFrequencyHz = 0
+        spectrumBars = Array(repeating: 0.06, count: 32)
+        liveBirdLabel = "⌚️ Analyzing Apple Watch clip..."
+
         let fname = fileURL.lastPathComponent
-        let defaultCandidates = BirdCatalog.shared.acousticProfiles.prefix(3).enumerated().map { idx, prof in
-            Top3Candidate(species: prof.commonName, confidence: max(0.50, 0.72 - Double(idx) * 0.11))
+        let fallbackDuration = max(0.0, durationSec)
+
+        watchAnalysisTask = Task { [weak self] in
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try Self.analyzeRecordedAudioFile(fileURL: fileURL, fallbackDurationSec: fallbackDuration)
+                }.value
+                guard !Task.isCancelled, let self else { return }
+
+                self.spectrumBars = result.spectrumBars
+                self.peakFrequencyHz = result.dominantFreqHz
+                self.liveBirdDetected = result.soundAnalysisBirdConfidence >= 0.15
+                self.liveBirdConfidence = result.soundAnalysisBirdConfidence
+                self.errorMessage = result.warningMessage
+
+                self.latestRecording = CapturedBirdRecording(
+                    localFilename: fname,
+                    fileURL: fileURL,
+                    durationSec: max(0.5, result.durationSec),
+                    dominantFreqHz: result.dominantFreqHz,
+                    bandwidthHz: result.bandwidthHz,
+                    tonality: result.tonality,
+                    soundAnalysisBirdConfidence: result.soundAnalysisBirdConfidence,
+                    detectedSoundLabels: result.detectedSoundLabels,
+                    offlineCandidates: result.offlineCandidates
+                )
+
+                if result.warningMessage != nil && result.dominantFreqHz <= 0 {
+                    self.liveBirdLabel = "⌚️ Quiet Watch clip (\(String(format: "%.1fs", max(0.5, result.durationSec)))) — pick species or retry"
+                } else if let firstLabel = result.detectedSoundLabels.first, result.soundAnalysisBirdConfidence >= 0.15 {
+                    self.liveBirdLabel = "⌚️ Watch Bird: \(firstLabel) (\(Int(result.soundAnalysisBirdConfidence * 100))%) • \(Int(result.dominantFreqHz)) Hz"
+                } else if result.dominantFreqHz > 0 {
+                    self.liveBirdLabel = "⌚️ Analyzed \(String(format: "%.1fs", max(0.5, result.durationSec))) Watch clip • \(Int(result.dominantFreqHz)) Hz"
+                } else {
+                    self.liveBirdLabel = "⌚️ Received \(String(format: "%.1fs", max(0.5, result.durationSec))) clip from Apple Watch"
+                }
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.errorMessage = "Could not analyze Apple Watch recording: \(error.localizedDescription)"
+                self.liveBirdLabel = "⌚️ Watch audio analysis failed"
+            }
         }
-        self.latestRecording = CapturedBirdRecording(
-            localFilename: fname,
-            fileURL: fileURL,
-            durationSec: max(1.0, durationSec),
-            dominantFreqHz: 3100,
-            bandwidthHz: 1100,
-            tonality: 0.66,
-            soundAnalysisBirdConfidence: 0.70,
-            detectedSoundLabels: ["apple_watch_recording"],
-            offlineCandidates: defaultCandidates
+    }
+
+    private nonisolated static func analyzeRecordedAudioFile(
+        fileURL: URL,
+        fallbackDurationSec: Double
+    ) throws -> WatchAudioAnalysisOutput {
+        let audioFile = try AVAudioFile(forReading: fileURL)
+        let format = audioFile.processingFormat
+        let sampleRate = format.sampleRate
+        let totalFrames = audioFile.length
+        let actualDuration = sampleRate > 0 ? (Double(totalFrames) / sampleRate) : fallbackDurationSec
+
+        guard sampleRate > 0, totalFrames > 0, actualDuration >= 0.25 else {
+            return WatchAudioAnalysisOutput(
+                durationSec: max(0.0, actualDuration),
+                dominantFreqHz: 0,
+                bandwidthHz: 0,
+                tonality: 0,
+                soundAnalysisBirdConfidence: 0,
+                detectedSoundLabels: [],
+                spectrumBars: Array(repeating: 0.06, count: 32),
+                offlineCandidates: [],
+                warningMessage: "Apple Watch recording was too short or empty to analyze. Try recording for at least 2 seconds."
+            )
+        }
+
+        let chunkSize: AVAudioFrameCount = 2048
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunkSize) else {
+            throw NSError(
+                domain: "BirdAudioRecorderService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Unable to allocate audio buffer for Watch clip."]
+            )
+        }
+
+        let maxFramesToRead = min(totalFrames, AVAudioFramePosition(sampleRate * 60.0))
+        var framesRead: AVAudioFramePosition = 0
+        var freqSamples: [Double] = []
+        var bwSamples: [Double] = []
+        var tonalitySamples: [Double] = []
+        var peakBars = [Float](repeating: 0.06, count: 32)
+        var maxBarSum: Float = 0
+
+        while framesRead < maxFramesToRead {
+            let remaining = AVAudioFrameCount(min(AVAudioFramePosition(chunkSize), maxFramesToRead - framesRead))
+            buffer.frameLength = 0
+            try audioFile.read(into: buffer, frameCount: remaining)
+            if buffer.frameLength == 0 { break }
+            framesRead += AVAudioFramePosition(buffer.frameLength)
+
+            if buffer.frameLength >= 256 {
+                let (bars, domHz, bwHz, tone) = analyzeSpectrum(buffer: buffer, sampleRate: sampleRate)
+                let barSum = bars.reduce(0, +)
+                if barSum > maxBarSum {
+                    maxBarSum = barSum
+                    peakBars = bars
+                }
+                if domHz > 300 {
+                    freqSamples.append(domHz)
+                    bwSamples.append(bwHz)
+                    tonalitySamples.append(tone)
+                }
+            }
+        }
+
+        // Run Apple on-device SoundAnalysis file classifier
+        var maxBirdConfidence: Double = 0
+        var detectedLabels: [String] = []
+        if let fileAnalyzer = try? SNAudioFileAnalyzer(url: fileURL),
+           let request = try? SNClassifySoundRequest(classifierIdentifier: .version1) {
+            request.windowDuration = CMTimeMakeWithSeconds(min(1.0, max(0.5, actualDuration)), preferredTimescale: 44100)
+            request.overlapFactor = 0.5
+            let observer = BirdFileSoundResultsObserver()
+            if (try? fileAnalyzer.add(request, withObserver: observer)) != nil {
+                fileAnalyzer.analyze()
+                maxBirdConfidence = observer.maxBirdConfidence
+                detectedLabels = Array(observer.detectedLabels).sorted()
+            }
+        }
+
+        guard !freqSamples.isEmpty else {
+            return WatchAudioAnalysisOutput(
+                durationSec: actualDuration,
+                dominantFreqHz: 0,
+                bandwidthHz: 0,
+                tonality: 0,
+                soundAnalysisBirdConfidence: maxBirdConfidence,
+                detectedSoundLabels: detectedLabels,
+                spectrumBars: peakBars,
+                offlineCandidates: [],
+                warningMessage: "Watch recording was too quiet to detect bird frequencies (300–8500 Hz). Play it back, run Hub AI Check, or pick a species manually."
+            )
+        }
+
+        let avgFreq = freqSamples.reduce(0, +) / Double(freqSamples.count)
+        let avgBw = bwSamples.reduce(0, +) / Double(bwSamples.count)
+        let avgTonality = tonalitySamples.reduce(0, +) / Double(tonalitySamples.count)
+
+        let candidates = BirdCatalog.shared.matchOfflineCandidates(
+            dominantFreqHz: avgFreq,
+            bandwidthHz: avgBw,
+            tonality: avgTonality,
+            birdScore: maxBirdConfidence
         )
-        self.liveBirdLabel = "⌚️ Received \(String(format: "%.1fs", max(1.0, durationSec))) song from Apple Watch"
+
+        return WatchAudioAnalysisOutput(
+            durationSec: actualDuration,
+            dominantFreqHz: avgFreq,
+            bandwidthHz: avgBw,
+            tonality: avgTonality,
+            soundAnalysisBirdConfidence: maxBirdConfidence,
+            detectedSoundLabels: detectedLabels,
+            spectrumBars: peakBars,
+            offlineCandidates: candidates,
+            warningMessage: nil
+        )
     }
 
     // MARK: - Recording
@@ -291,6 +481,7 @@ final class BirdAudioRecorderService: NSObject, ObservableObject {
         soundObserver = nil
         isRecording = false
         spectrumBars = Array(repeating: 0.06, count: 32)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     // MARK: - Playback
@@ -355,6 +546,7 @@ final class BirdAudioRecorderService: NSObject, ObservableObject {
         audioPlayer = nil
         playingSightingId = nil
         playbackProgress = 0
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     // MARK: - Real-time vDSP FFT Spectrogram Analysis

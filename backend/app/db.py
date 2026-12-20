@@ -17,6 +17,19 @@ for _d in (IMG_DIR, THUMB_DIR, AUDIO_DIR, OTA_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 
+def configure_data_dir(new_dir: Path) -> None:
+    """Re-binds DATA_DIR, media directories, and DB_PATH (used by isolated tests)."""
+    global DATA_DIR, IMG_DIR, THUMB_DIR, AUDIO_DIR, OTA_DIR, DB_PATH
+    DATA_DIR = Path(new_dir)
+    IMG_DIR = DATA_DIR / "images"
+    THUMB_DIR = DATA_DIR / "thumbs"
+    AUDIO_DIR = DATA_DIR / "audio"
+    OTA_DIR = DATA_DIR / "ota"
+    DB_PATH = DATA_DIR / "feeder.db"
+    for d in (IMG_DIR, THUMB_DIR, AUDIO_DIR, OTA_DIR):
+        d.mkdir(parents=True, exist_ok=True)
+
+
 def get_database_url() -> str:
     url = os.getenv("DATABASE_URL", "").strip()
     if url.startswith("postgres://"):
@@ -132,8 +145,12 @@ def get_conn(db_path: Optional[Path] = None) -> DBConnection:
         raw = psycopg.connect(pg_url)
         return DBConnection(raw, is_pg=True)
 
-    raw = sqlite3.connect(str(db_path or DB_PATH))
+    raw = sqlite3.connect(str(db_path or DB_PATH), timeout=5.0)
     raw.row_factory = sqlite3.Row
+    raw.execute("PRAGMA journal_mode=WAL")
+    raw.execute("PRAGMA synchronous=NORMAL")
+    raw.execute("PRAGMA foreign_keys=ON")
+    raw.execute("PRAGMA busy_timeout=5000")
     return DBConnection(raw, is_pg=False)
 
 
@@ -248,6 +265,32 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 updated_at INTEGER DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_user_ll_user ON user_life_list(user_id, timestamp DESC);
+            CREATE INDEX IF NOT EXISTS idx_sightings_owner ON sightings(owner_user_id, timestamp DESC);
+            CREATE INDEX IF NOT EXISTS idx_sightings_device ON sightings(device_id, timestamp DESC);
+            CREATE INDEX IF NOT EXISTS idx_sightings_dhash ON sightings(dhash_hex);
+            CREATE INDEX IF NOT EXISTS idx_push_user ON push_tokens(user_id);
+
+            CREATE TABLE IF NOT EXISTS instagram_feed_species (
+                species_key TEXT PRIMARY KEY,
+                display_species TEXT NOT NULL,
+                sighting_id TEXT NOT NULL,
+                image_url TEXT NOT NULL,
+                confidence REAL DEFAULT 0.0,
+                status TEXT DEFAULT 'queued',
+                ig_media_id TEXT DEFAULT '',
+                created_at INTEGER NOT NULL,
+                published_at INTEGER DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_ig_feed_status ON instagram_feed_species(status, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS shard_registry (
+                shard_id TEXT PRIMARY KEY,
+                region_key TEXT DEFAULT 'us-central1',
+                dsn_env_var TEXT NOT NULL,
+                status TEXT DEFAULT 'active',
+                tenant_count INTEGER DEFAULT 0,
+                created_at INTEGER NOT NULL
+            );
             """
         )
         # Safe forward migrations for existing databases (SQLite & PostgreSQL)

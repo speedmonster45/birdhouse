@@ -8,69 +8,191 @@
 
 /* Begin PBXBuildFile section */
 		01AD4933EAD63815015825A9 /* BLEProvisioningManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9533A28BB1720EA7C84D9406 /* BLEProvisioningManager.swift */; };
+		034D5B34E29EFFF5795D6755 /* AvianLensWatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 025D24A57973A5A037935207 /* AvianLensWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		06168F3F25BEA29650E16C6A /* AvianLensWatchWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12FD9AE7CBB2DC69ADF04781 /* AvianLensWatchWidgets.swift */; };
+		0703D883F18B9A4420508296 /* AvianLensWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDBA559A4A45C706FD2C60BA /* AvianLensWatchApp.swift */; };
 		0DAB9E958759567EC1E8313B /* BirdCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1177BD05F449AD1E77B44304 /* BirdCatalog.swift */; };
 		0E1249C3C8280EF5C2EDC33F /* WiFiSetupSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BB8E7670666CB7738E0D301 /* WiFiSetupSheet.swift */; };
+		11C67B43ECCFE1687B0D7E29 /* OpenAudioScannerIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24F197D7ACD678B4A1FEA820 /* OpenAudioScannerIntent.swift */; };
 		24A62BDF046385E8CAE821C5 /* AvianLensAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EC4EDD9E754BEE6AB6E5FE9 /* AvianLensAPI.swift */; };
 		2DF13E2AC105A10DC00183BF /* PhoneCameraCaptureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BBBECD41E618DF9D9DFD6AC /* PhoneCameraCaptureView.swift */; };
 		37F278982955A213CBDF377B /* birds_v1_labels.csv in Resources */ = {isa = PBXBuildFile; fileRef = FD438CDCA5EF71F6348F09F8 /* birds_v1_labels.csv */; };
 		39198F40DEEE5E6396F2E151 /* cardinal.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 8799EB5E96C137AC177A12D2 /* cardinal.jpg */; };
+		404E1606E8D40611D12FD053 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2C5F036BE5B61F5B5F332712 /* Assets.xcassets */; };
 		4305FBA99398DB3CC6544166 /* BirdAudioRecorderService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B19A93F116BF49CE19FB94CA /* BirdAudioRecorderService.swift */; };
 		474F37C0CC68B586235A3409 /* goldfinch.jpg in Resources */ = {isa = PBXBuildFile; fileRef = CA634134D6910A55F54E8FB3 /* goldfinch.jpg */; };
+		47E5707FA8CC9937B63F0667 /* AvianLensSharedTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 728FAFFAF0BFB74EC1CADA90 /* AvianLensSharedTheme.swift */; };
 		4B689DC35AA06157AA71111E /* FeederSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12C4ACD6FD9546BEF4077C3 /* FeederSettingsView.swift */; };
+		56894AE42CFC4BC55D3853B9 /* AvianLensSharedTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 728FAFFAF0BFB74EC1CADA90 /* AvianLensSharedTheme.swift */; };
+		5825F4AB634495ACE383A7F9 /* BirdScheduleEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08AD9A76F6AECEC217C20827 /* BirdScheduleEngine.swift */; };
 		583F18089BA4B0AE5106E547 /* FeatureFlags.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45D9CBF471F68157D0DCBC95 /* FeatureFlags.swift */; };
 		59E9E493CDEE7C474FA8D91D /* BirdSongCatcherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D4828AF097DA893CB39D7AA /* BirdSongCatcherView.swift */; };
+		5A7EF588941D5655DEE83AC8 /* BiomeParallaxBackdropView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64BC73BB5B1197222FA42202 /* BiomeParallaxBackdropView.swift */; };
 		67DAC317F3B7AADBDEF9F763 /* TopBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7328E2426B8B2184372DBEC /* TopBarView.swift */; };
+		6825DECBA56D6296301637C9 /* PhoneWatchBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69E0F59DC1705C2B45ADD993 /* PhoneWatchBridge.swift */; };
 		75E911ABDFA7732E0C8B9665 /* Feeder3DShowcaseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 210913B95984A9170C5AA49B /* Feeder3DShowcaseView.swift */; };
 		78CBFE8EFFC2E5BBAEACF068 /* LifeListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1A2CB5CC42E9EDCFCA4D0A1 /* LifeListView.swift */; };
+		7EC3BCDF0106B067754C5FF8 /* AvianLensSharedTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 728FAFFAF0BFB74EC1CADA90 /* AvianLensSharedTheme.swift */; };
+		7F22CEECC6BA7E3833AB0D4E /* AppVersion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E78577D1EAB01C0C89D209B8 /* AppVersion.swift */; };
 		8BEDF7B4C8F85EA43F23A6AE /* AccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEFA1EAD8A8C61BC7351A0CC /* AccountSheet.swift */; };
+		8C5B0919405E7324A16F2199 /* DevABLabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A67A6E56C4E7A557B2D4D5F /* DevABLabView.swift */; };
 		8E744876E22CDF3162BA6C89 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10AB801383717F5FACFFC6A8 /* Models.swift */; };
 		8E7FC8279EA1B70C39B3BC1E /* AvianLensApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03A5FBC9F7F5F9FECD4B773D /* AvianLensApp.swift */; };
+		90F31C0DBDE5CA8D7716B662 /* BirdScheduleCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 552603982CA02548821B5592 /* BirdScheduleCardView.swift */; };
+		93B6F9BC09F3F404F0A465A6 /* AvianLensCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 777B2E9D2DB231EE50720AFC /* AvianLensCoreTests.swift */; };
 		9594F8109B625BED078FA9E6 /* BentoStatsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80CC39442DC5AB8E3954B2AF /* BentoStatsView.swift */; };
 		9646C0F7D07DEDA6B3B59444 /* SightingDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EC3C12B4C3FBDB81B414E56 /* SightingDetailSheet.swift */; };
+		9C059A37E2FE9AA828944437 /* WatchSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73F2B99D8308390FE930D82A /* WatchSessionManager.swift */; };
+		9C4A524E784B4F319015AC64 /* AvianLensWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 81123911B648E957397AE25F /* AvianLensWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A38D1F81AB03120744CE4F91 /* AvianLensControls.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 44A427FDB4E8FB5291898775 /* AvianLensControls.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A740D8423CF6BEBC934D81D9 /* BirdScheduleEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08AD9A76F6AECEC217C20827 /* BirdScheduleEngine.swift */; };
 		AAD5C1602D098A7EE5430048 /* LocalNetworkGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97658DA190A2FD3C6403308A /* LocalNetworkGuard.swift */; };
+		AEFB39B92B71515D5A68BC66 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 58884F7005795303A56CB911 /* PrivacyInfo.xcprivacy */; };
+		B036C009CEAE99A7F62084EF /* AvianLensSharedTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 728FAFFAF0BFB74EC1CADA90 /* AvianLensSharedTheme.swift */; };
+		B1F292F705CF17C438665963 /* BirdScheduleEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08AD9A76F6AECEC217C20827 /* BirdScheduleEngine.swift */; };
+		B54B3060ECF49AF33F60E2A7 /* OpenAudioScannerIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24F197D7ACD678B4A1FEA820 /* OpenAudioScannerIntent.swift */; };
+		D497897A2696523801A8A954 /* LegalPrivacySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48431D10940BE7A0537E10B1 /* LegalPrivacySheet.swift */; };
 		D50C12BA861A29299E664D45 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F4A62210C7C8C64E5CCF200 /* RootTabView.swift */; };
 		D6DC65588E543DFF5B49B691 /* AuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA6A4719E8F6BC1CAB67721F /* AuthManager.swift */; };
 		DB835936E3817A7C79A8F3AC /* SpotlightTourOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E201B5B7D2DFFA84DC115F9 /* SpotlightTourOverlay.swift */; };
 		DC842BA22FB720A9AD2965A7 /* FeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F1BAAFCCF9D390A87601E6A /* FeedView.swift */; };
+		DE5D958CDB7E83349A54CEE6 /* BirdScheduleNotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41430D54DF0C111FD767D24E /* BirdScheduleNotificationManager.swift */; };
 		DE6C68108B6803CFD1803718 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E25BA9BAEC852D8DF15C5A09 /* Assets.xcassets */; };
 		E3734F0DE7B8AD989EB33721 /* ThemeManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C55DF23DCAD0560D836B045 /* ThemeManager.swift */; };
+		E66AF2A40D8CDBC5E9FAC331 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F8FD292C2913D7B91EAD35C8 /* PrivacyInfo.xcprivacy */; };
 		EC37D8CE68CC1543CB296AD1 /* chickadee.jpg in Resources */ = {isa = PBXBuildFile; fileRef = FDCB3AB1E5D85C0014BE7378 /* chickadee.jpg */; };
+		EC7ED1F372FBD923100EE2F4 /* AvianLensControlsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A48E4EF454124FA1C2DF6F10 /* AvianLensControlsBundle.swift */; };
 		F18DD501865CA3C8B9D959D5 /* AvianLensStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7D1CFD2D76A21B53C89E3EA /* AvianLensStore.swift */; };
 		F6BD0A956C9AF9964517424B /* PushNotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ADCCCBFD3E88F14A5AC9E2F /* PushNotificationManager.swift */; };
 		FC7EE8806C8DF87BF5A40FAF /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 239705D317212453C3628BB0 /* KeychainHelper.swift */; };
+		FE85379ED58FA5EC35FABFDA /* AppVersion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E78577D1EAB01C0C89D209B8 /* AppVersion.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		7A218E373E5B5E892AF6725D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 48A6698F221D43D6DC79542F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0BF2E55806CC8043FE85C545;
+			remoteInfo = AvianLensWatch;
+		};
+		CF626A67121F94EC794230D5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 48A6698F221D43D6DC79542F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A7D728548ED7CB7867069EF2;
+			remoteInfo = AvianLensWatchWidgets;
+		};
+		E117C15D359A70F1D09FBBBD /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 48A6698F221D43D6DC79542F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C9C0DA90353059FA0C52B658;
+			remoteInfo = AvianLens;
+		};
+		E3CE76032AE727A31405ADB8 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 48A6698F221D43D6DC79542F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B3221D8AC1A0941C0DE7C6A9;
+			remoteInfo = AvianLensControls;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		77EC92FC17401F9EFEE0DE1F /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				034D5B34E29EFFF5795D6755 /* AvianLensWatchWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A40635508776F36156D8B66C /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A38D1F81AB03120744CE4F91 /* AvianLensControls.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ACDF0B1847FD34C383CB90BA /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				9C4A524E784B4F319015AC64 /* AvianLensWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		025D24A57973A5A037935207 /* AvianLensWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AvianLensWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		03A5FBC9F7F5F9FECD4B773D /* AvianLensApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvianLensApp.swift; sourceTree = "<group>"; };
+		08AD9A76F6AECEC217C20827 /* BirdScheduleEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BirdScheduleEngine.swift; sourceTree = "<group>"; };
 		0BBBECD41E618DF9D9DFD6AC /* PhoneCameraCaptureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneCameraCaptureView.swift; sourceTree = "<group>"; };
 		10AB801383717F5FACFFC6A8 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		1177BD05F449AD1E77B44304 /* BirdCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BirdCatalog.swift; sourceTree = "<group>"; };
+		12FD9AE7CBB2DC69ADF04781 /* AvianLensWatchWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvianLensWatchWidgets.swift; sourceTree = "<group>"; };
 		210913B95984A9170C5AA49B /* Feeder3DShowcaseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Feeder3DShowcaseView.swift; sourceTree = "<group>"; };
 		239705D317212453C3628BB0 /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
+		24F197D7ACD678B4A1FEA820 /* OpenAudioScannerIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAudioScannerIntent.swift; sourceTree = "<group>"; };
+		2C5F036BE5B61F5B5F332712 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		2D4828AF097DA893CB39D7AA /* BirdSongCatcherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BirdSongCatcherView.swift; sourceTree = "<group>"; };
 		2F4A62210C7C8C64E5CCF200 /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
 		3BB8E7670666CB7738E0D301 /* WiFiSetupSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiSetupSheet.swift; sourceTree = "<group>"; };
+		41430D54DF0C111FD767D24E /* BirdScheduleNotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BirdScheduleNotificationManager.swift; sourceTree = "<group>"; };
+		44A427FDB4E8FB5291898775 /* AvianLensControls.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = AvianLensControls.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		45D9CBF471F68157D0DCBC95 /* FeatureFlags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureFlags.swift; sourceTree = "<group>"; };
+		48431D10940BE7A0537E10B1 /* LegalPrivacySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegalPrivacySheet.swift; sourceTree = "<group>"; };
 		4ADCCCBFD3E88F14A5AC9E2F /* PushNotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushNotificationManager.swift; sourceTree = "<group>"; };
 		4E201B5B7D2DFFA84DC115F9 /* SpotlightTourOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotlightTourOverlay.swift; sourceTree = "<group>"; };
 		4EC4EDD9E754BEE6AB6E5FE9 /* AvianLensAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvianLensAPI.swift; sourceTree = "<group>"; };
+		552603982CA02548821B5592 /* BirdScheduleCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BirdScheduleCardView.swift; sourceTree = "<group>"; };
+		58884F7005795303A56CB911 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		5A67A6E56C4E7A557B2D4D5F /* DevABLabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevABLabView.swift; sourceTree = "<group>"; };
 		5C55DF23DCAD0560D836B045 /* ThemeManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeManager.swift; sourceTree = "<group>"; };
 		5E49B99064DDC6A74FCD2D1A /* AvianLens.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AvianLens.entitlements; sourceTree = "<group>"; };
+		64BC73BB5B1197222FA42202 /* BiomeParallaxBackdropView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiomeParallaxBackdropView.swift; sourceTree = "<group>"; };
+		69E0F59DC1705C2B45ADD993 /* PhoneWatchBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneWatchBridge.swift; sourceTree = "<group>"; };
 		6EC3C12B4C3FBDB81B414E56 /* SightingDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SightingDetailSheet.swift; sourceTree = "<group>"; };
+		728FAFFAF0BFB74EC1CADA90 /* AvianLensSharedTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvianLensSharedTheme.swift; sourceTree = "<group>"; };
+		73F2B99D8308390FE930D82A /* WatchSessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSessionManager.swift; sourceTree = "<group>"; };
+		777B2E9D2DB231EE50720AFC /* AvianLensCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvianLensCoreTests.swift; sourceTree = "<group>"; };
 		80CC39442DC5AB8E3954B2AF /* BentoStatsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BentoStatsView.swift; sourceTree = "<group>"; };
+		81123911B648E957397AE25F /* AvianLensWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AvianLensWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		873556B33A23042555E725E0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		8799EB5E96C137AC177A12D2 /* cardinal.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = cardinal.jpg; sourceTree = "<group>"; };
 		9533A28BB1720EA7C84D9406 /* BLEProvisioningManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEProvisioningManager.swift; sourceTree = "<group>"; };
 		95B5D4A343E3ED4B5EFE9C6E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		97658DA190A2FD3C6403308A /* LocalNetworkGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNetworkGuard.swift; sourceTree = "<group>"; };
 		99BDFA492164C0EA0CA29799 /* AvianLens.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AvianLens.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9F1BAAFCCF9D390A87601E6A /* FeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedView.swift; sourceTree = "<group>"; };
+		A48E4EF454124FA1C2DF6F10 /* AvianLensControlsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvianLensControlsBundle.swift; sourceTree = "<group>"; };
+		AE19E13065B36233E61B2C1B /* AvianLensTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AvianLensTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B19A93F116BF49CE19FB94CA /* BirdAudioRecorderService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BirdAudioRecorderService.swift; sourceTree = "<group>"; };
 		B1A2CB5CC42E9EDCFCA4D0A1 /* LifeListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifeListView.swift; sourceTree = "<group>"; };
+		B259B39256ED036DC84C9AD9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		B35BA3568D9ED656E41AFF6F /* AvianLensWatch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AvianLensWatch.entitlements; sourceTree = "<group>"; };
 		B7328E2426B8B2184372DBEC /* TopBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopBarView.swift; sourceTree = "<group>"; };
 		C12C4ACD6FD9546BEF4077C3 /* FeederSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeederSettingsView.swift; sourceTree = "<group>"; };
 		CA634134D6910A55F54E8FB3 /* goldfinch.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = goldfinch.jpg; sourceTree = "<group>"; };
+		D0B35A8CB3F7CE3A1EA09E86 /* AvianLensWatchWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AvianLensWatchWidgets.entitlements; sourceTree = "<group>"; };
 		E25BA9BAEC852D8DF15C5A09 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		E78577D1EAB01C0C89D209B8 /* AppVersion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppVersion.swift; sourceTree = "<group>"; };
 		E7D1CFD2D76A21B53C89E3EA /* AvianLensStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvianLensStore.swift; sourceTree = "<group>"; };
+		EDBA559A4A45C706FD2C60BA /* AvianLensWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvianLensWatchApp.swift; sourceTree = "<group>"; };
+		F118A35ABBA3B93DD868C66B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		F8FD292C2913D7B91EAD35C8 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		FA6A4719E8F6BC1CAB67721F /* AuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthManager.swift; sourceTree = "<group>"; };
 		FD438CDCA5EF71F6348F09F8 /* birds_v1_labels.csv */ = {isa = PBXFileReference; path = birds_v1_labels.csv; sourceTree = "<group>"; };
 		FDCB3AB1E5D85C0014BE7378 /* chickadee.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = chickadee.jpg; sourceTree = "<group>"; };
@@ -78,6 +200,16 @@
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		01034A6D29D119084A5CA2C4 /* AvianLensWatchWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				D0B35A8CB3F7CE3A1EA09E86 /* AvianLensWatchWidgets.entitlements */,
+				12FD9AE7CBB2DC69ADF04781 /* AvianLensWatchWidgets.swift */,
+				F118A35ABBA3B93DD868C66B /* Info.plist */,
+			);
+			path = AvianLensWatchWidgets;
+			sourceTree = "<group>";
+		};
 		08B6543290CE8FAE82B8DD8F /* Resources */ = {
 			isa = PBXGroup;
 			children = (
@@ -93,6 +225,11 @@
 			isa = PBXGroup;
 			children = (
 				4A50A3880BF3966D98B90DE0 /* AvianLens */,
+				F98DAC7ABAAE47BAEFDA4F5B /* AvianLensControls */,
+				95116560E7E2AA3AB1884E59 /* AvianLensTests */,
+				7831E9FDE0EAEC42B0D198D6 /* AvianLensWatch */,
+				01034A6D29D119084A5CA2C4 /* AvianLensWatchWidgets */,
+				5C46E4FE94DB6169FF6FA282 /* Shared */,
 				DF2D591F0787C57B70630969 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -104,6 +241,7 @@
 				5E49B99064DDC6A74FCD2D1A /* AvianLens.entitlements */,
 				03A5FBC9F7F5F9FECD4B773D /* AvianLensApp.swift */,
 				95B5D4A343E3ED4B5EFE9C6E /* Info.plist */,
+				58884F7005795303A56CB911 /* PrivacyInfo.xcprivacy */,
 				6569B627139B7FF11FFDD849 /* Models */,
 				08B6543290CE8FAE82B8DD8F /* Resources */,
 				B61700DDCD6CAC5DDEB20CDD /* Services */,
@@ -116,9 +254,21 @@
 		5A6A86DEA46915C5456FF25B /* Theme */ = {
 			isa = PBXGroup;
 			children = (
+				64BC73BB5B1197222FA42202 /* BiomeParallaxBackdropView.swift */,
 				5C55DF23DCAD0560D836B045 /* ThemeManager.swift */,
 			);
 			path = Theme;
+			sourceTree = "<group>";
+		};
+		5C46E4FE94DB6169FF6FA282 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				E78577D1EAB01C0C89D209B8 /* AppVersion.swift */,
+				728FAFFAF0BFB74EC1CADA90 /* AvianLensSharedTheme.swift */,
+				08AD9A76F6AECEC217C20827 /* BirdScheduleEngine.swift */,
+				24F197D7ACD678B4A1FEA820 /* OpenAudioScannerIntent.swift */,
+			);
+			path = Shared;
 			sourceTree = "<group>";
 		};
 		6569B627139B7FF11FFDD849 /* Models */ = {
@@ -130,15 +280,39 @@
 			path = Models;
 			sourceTree = "<group>";
 		};
+		7831E9FDE0EAEC42B0D198D6 /* AvianLensWatch */ = {
+			isa = PBXGroup;
+			children = (
+				2C5F036BE5B61F5B5F332712 /* Assets.xcassets */,
+				B35BA3568D9ED656E41AFF6F /* AvianLensWatch.entitlements */,
+				EDBA559A4A45C706FD2C60BA /* AvianLensWatchApp.swift */,
+				B259B39256ED036DC84C9AD9 /* Info.plist */,
+				F8FD292C2913D7B91EAD35C8 /* PrivacyInfo.xcprivacy */,
+				73F2B99D8308390FE930D82A /* WatchSessionManager.swift */,
+			);
+			path = AvianLensWatch;
+			sourceTree = "<group>";
+		};
+		95116560E7E2AA3AB1884E59 /* AvianLensTests */ = {
+			isa = PBXGroup;
+			children = (
+				777B2E9D2DB231EE50720AFC /* AvianLensCoreTests.swift */,
+			);
+			path = AvianLensTests;
+			sourceTree = "<group>";
+		};
 		A6E2EABA33A7CA1076FE9BB8 /* Views */ = {
 			isa = PBXGroup;
 			children = (
 				FEFA1EAD8A8C61BC7351A0CC /* AccountSheet.swift */,
 				80CC39442DC5AB8E3954B2AF /* BentoStatsView.swift */,
+				552603982CA02548821B5592 /* BirdScheduleCardView.swift */,
 				2D4828AF097DA893CB39D7AA /* BirdSongCatcherView.swift */,
+				5A67A6E56C4E7A557B2D4D5F /* DevABLabView.swift */,
 				210913B95984A9170C5AA49B /* Feeder3DShowcaseView.swift */,
 				C12C4ACD6FD9546BEF4077C3 /* FeederSettingsView.swift */,
 				9F1BAAFCCF9D390A87601E6A /* FeedView.swift */,
+				48431D10940BE7A0537E10B1 /* LegalPrivacySheet.swift */,
 				B1A2CB5CC42E9EDCFCA4D0A1 /* LifeListView.swift */,
 				0BBBECD41E618DF9D9DFD6AC /* PhoneCameraCaptureView.swift */,
 				2F4A62210C7C8C64E5CCF200 /* RootTabView.swift */,
@@ -157,10 +331,12 @@
 				4EC4EDD9E754BEE6AB6E5FE9 /* AvianLensAPI.swift */,
 				E7D1CFD2D76A21B53C89E3EA /* AvianLensStore.swift */,
 				B19A93F116BF49CE19FB94CA /* BirdAudioRecorderService.swift */,
+				41430D54DF0C111FD767D24E /* BirdScheduleNotificationManager.swift */,
 				9533A28BB1720EA7C84D9406 /* BLEProvisioningManager.swift */,
 				45D9CBF471F68157D0DCBC95 /* FeatureFlags.swift */,
 				239705D317212453C3628BB0 /* KeychainHelper.swift */,
 				97658DA190A2FD3C6403308A /* LocalNetworkGuard.swift */,
+				69E0F59DC1705C2B45ADD993 /* PhoneWatchBridge.swift */,
 				4ADCCCBFD3E88F14A5AC9E2F /* PushNotificationManager.swift */,
 			);
 			path = Services;
@@ -170,23 +346,112 @@
 			isa = PBXGroup;
 			children = (
 				99BDFA492164C0EA0CA29799 /* AvianLens.app */,
+				44A427FDB4E8FB5291898775 /* AvianLensControls.appex */,
+				AE19E13065B36233E61B2C1B /* AvianLensTests.xctest */,
+				81123911B648E957397AE25F /* AvianLensWatch.app */,
+				025D24A57973A5A037935207 /* AvianLensWatchWidgets.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		F98DAC7ABAAE47BAEFDA4F5B /* AvianLensControls */ = {
+			isa = PBXGroup;
+			children = (
+				A48E4EF454124FA1C2DF6F10 /* AvianLensControlsBundle.swift */,
+				873556B33A23042555E725E0 /* Info.plist */,
+			);
+			path = AvianLensControls;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		0BF2E55806CC8043FE85C545 /* AvianLensWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C033E06D34EFE097A1F64494 /* Build configuration list for PBXNativeTarget "AvianLensWatch" */;
+			buildPhases = (
+				C84E2B313A50EB0768D450BA /* Sources */,
+				9ED5F40AA8C284FB13E6D99D /* Resources */,
+				77EC92FC17401F9EFEE0DE1F /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				224A42467CB5AF676E571F8B /* PBXTargetDependency */,
+			);
+			name = AvianLensWatch;
+			packageProductDependencies = (
+			);
+			productName = AvianLensWatch;
+			productReference = 81123911B648E957397AE25F /* AvianLensWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		3F0367F760FB459DD815CD2C /* AvianLensTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8B340C7A580157B96D52BAF8 /* Build configuration list for PBXNativeTarget "AvianLensTests" */;
+			buildPhases = (
+				3FC8809CDE28ABEABD1C2AE0 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				3450D72F75105A45F8A93477 /* PBXTargetDependency */,
+			);
+			name = AvianLensTests;
+			packageProductDependencies = (
+			);
+			productName = AvianLensTests;
+			productReference = AE19E13065B36233E61B2C1B /* AvianLensTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		A7D728548ED7CB7867069EF2 /* AvianLensWatchWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E254733D9B4B6A326AC638E4 /* Build configuration list for PBXNativeTarget "AvianLensWatchWidgets" */;
+			buildPhases = (
+				D8AD10B3FA5B4C91E675DD32 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AvianLensWatchWidgets;
+			packageProductDependencies = (
+			);
+			productName = AvianLensWatchWidgets;
+			productReference = 025D24A57973A5A037935207 /* AvianLensWatchWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		B3221D8AC1A0941C0DE7C6A9 /* AvianLensControls */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A147009AF0DA923B04033FF1 /* Build configuration list for PBXNativeTarget "AvianLensControls" */;
+			buildPhases = (
+				1F779B6A0395213A6F3F50F2 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AvianLensControls;
+			packageProductDependencies = (
+			);
+			productName = AvianLensControls;
+			productReference = 44A427FDB4E8FB5291898775 /* AvianLensControls.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		C9C0DA90353059FA0C52B658 /* AvianLens */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 0B084BE6EB022C549F915673 /* Build configuration list for PBXNativeTarget "AvianLens" */;
 			buildPhases = (
 				F5888D6661C52766A71D5E88 /* Sources */,
 				8982001C760AE681D72621C7 /* Resources */,
+				A40635508776F36156D8B66C /* Embed Foundation Extensions */,
+				ACDF0B1847FD34C383CB90BA /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				334BA8CCCA1488D33C8957E6 /* PBXTargetDependency */,
+				759A2081EA0EA85C1DA8DA47 /* PBXTargetDependency */,
 			);
 			name = AvianLens;
 			packageProductDependencies = (
@@ -204,6 +469,22 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
+					0BF2E55806CC8043FE85C545 = {
+						DevelopmentTeam = 5ZHTR8ZY48;
+						ProvisioningStyle = Automatic;
+					};
+					3F0367F760FB459DD815CD2C = {
+						DevelopmentTeam = 5ZHTR8ZY48;
+						ProvisioningStyle = Automatic;
+					};
+					A7D728548ED7CB7867069EF2 = {
+						DevelopmentTeam = 5ZHTR8ZY48;
+						ProvisioningStyle = Automatic;
+					};
+					B3221D8AC1A0941C0DE7C6A9 = {
+						DevelopmentTeam = 5ZHTR8ZY48;
+						ProvisioningStyle = Automatic;
+					};
 					C9C0DA90353059FA0C52B658 = {
 						DevelopmentTeam = 5ZHTR8ZY48;
 						ProvisioningStyle = Automatic;
@@ -225,6 +506,10 @@
 			projectRoot = "";
 			targets = (
 				C9C0DA90353059FA0C52B658 /* AvianLens */,
+				B3221D8AC1A0941C0DE7C6A9 /* AvianLensControls */,
+				3F0367F760FB459DD815CD2C /* AvianLensTests */,
+				0BF2E55806CC8043FE85C545 /* AvianLensWatch */,
+				A7D728548ED7CB7867069EF2 /* AvianLensWatchWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -235,6 +520,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DE6C68108B6803CFD1803718 /* Assets.xcassets in Resources */,
+				AEFB39B92B71515D5A68BC66 /* PrivacyInfo.xcprivacy in Resources */,
 				37F278982955A213CBDF377B /* birds_v1_labels.csv in Resources */,
 				39198F40DEEE5E6396F2E151 /* cardinal.jpg in Resources */,
 				EC37D8CE68CC1543CB296AD1 /* chickadee.jpg in Resources */,
@@ -242,32 +528,91 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		9ED5F40AA8C284FB13E6D99D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				404E1606E8D40611D12FD053 /* Assets.xcassets in Resources */,
+				E66AF2A40D8CDBC5E9FAC331 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		1F779B6A0395213A6F3F50F2 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FE85379ED58FA5EC35FABFDA /* AppVersion.swift in Sources */,
+				EC7ED1F372FBD923100EE2F4 /* AvianLensControlsBundle.swift in Sources */,
+				47E5707FA8CC9937B63F0667 /* AvianLensSharedTheme.swift in Sources */,
+				5825F4AB634495ACE383A7F9 /* BirdScheduleEngine.swift in Sources */,
+				11C67B43ECCFE1687B0D7E29 /* OpenAudioScannerIntent.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3FC8809CDE28ABEABD1C2AE0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				93B6F9BC09F3F404F0A465A6 /* AvianLensCoreTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C84E2B313A50EB0768D450BA /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				56894AE42CFC4BC55D3853B9 /* AvianLensSharedTheme.swift in Sources */,
+				0703D883F18B9A4420508296 /* AvianLensWatchApp.swift in Sources */,
+				B1F292F705CF17C438665963 /* BirdScheduleEngine.swift in Sources */,
+				9C059A37E2FE9AA828944437 /* WatchSessionManager.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D8AD10B3FA5B4C91E675DD32 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B036C009CEAE99A7F62084EF /* AvianLensSharedTheme.swift in Sources */,
+				06168F3F25BEA29650E16C6A /* AvianLensWatchWidgets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F5888D6661C52766A71D5E88 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				8BEDF7B4C8F85EA43F23A6AE /* AccountSheet.swift in Sources */,
+				7F22CEECC6BA7E3833AB0D4E /* AppVersion.swift in Sources */,
 				D6DC65588E543DFF5B49B691 /* AuthManager.swift in Sources */,
 				24A62BDF046385E8CAE821C5 /* AvianLensAPI.swift in Sources */,
 				8E7FC8279EA1B70C39B3BC1E /* AvianLensApp.swift in Sources */,
+				7EC3BCDF0106B067754C5FF8 /* AvianLensSharedTheme.swift in Sources */,
 				F18DD501865CA3C8B9D959D5 /* AvianLensStore.swift in Sources */,
 				01AD4933EAD63815015825A9 /* BLEProvisioningManager.swift in Sources */,
 				9594F8109B625BED078FA9E6 /* BentoStatsView.swift in Sources */,
+				5A7EF588941D5655DEE83AC8 /* BiomeParallaxBackdropView.swift in Sources */,
 				4305FBA99398DB3CC6544166 /* BirdAudioRecorderService.swift in Sources */,
 				0DAB9E958759567EC1E8313B /* BirdCatalog.swift in Sources */,
+				90F31C0DBDE5CA8D7716B662 /* BirdScheduleCardView.swift in Sources */,
+				A740D8423CF6BEBC934D81D9 /* BirdScheduleEngine.swift in Sources */,
+				DE5D958CDB7E83349A54CEE6 /* BirdScheduleNotificationManager.swift in Sources */,
 				59E9E493CDEE7C474FA8D91D /* BirdSongCatcherView.swift in Sources */,
+				8C5B0919405E7324A16F2199 /* DevABLabView.swift in Sources */,
 				583F18089BA4B0AE5106E547 /* FeatureFlags.swift in Sources */,
 				DC842BA22FB720A9AD2965A7 /* FeedView.swift in Sources */,
 				75E911ABDFA7732E0C8B9665 /* Feeder3DShowcaseView.swift in Sources */,
 				4B689DC35AA06157AA71111E /* FeederSettingsView.swift in Sources */,
 				FC7EE8806C8DF87BF5A40FAF /* KeychainHelper.swift in Sources */,
+				D497897A2696523801A8A954 /* LegalPrivacySheet.swift in Sources */,
 				78CBFE8EFFC2E5BBAEACF068 /* LifeListView.swift in Sources */,
 				AAD5C1602D098A7EE5430048 /* LocalNetworkGuard.swift in Sources */,
 				8E744876E22CDF3162BA6C89 /* Models.swift in Sources */,
+				B54B3060ECF49AF33F60E2A7 /* OpenAudioScannerIntent.swift in Sources */,
 				2DF13E2AC105A10DC00183BF /* PhoneCameraCaptureView.swift in Sources */,
+				6825DECBA56D6296301637C9 /* PhoneWatchBridge.swift in Sources */,
 				F6BD0A956C9AF9964517424B /* PushNotificationManager.swift in Sources */,
 				D50C12BA861A29299E664D45 /* RootTabView.swift in Sources */,
 				9646C0F7D07DEDA6B3B59444 /* SightingDetailSheet.swift in Sources */,
@@ -280,7 +625,48 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		224A42467CB5AF676E571F8B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A7D728548ED7CB7867069EF2 /* AvianLensWatchWidgets */;
+			targetProxy = CF626A67121F94EC794230D5 /* PBXContainerItemProxy */;
+		};
+		334BA8CCCA1488D33C8957E6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B3221D8AC1A0941C0DE7C6A9 /* AvianLensControls */;
+			targetProxy = E3CE76032AE727A31405ADB8 /* PBXContainerItemProxy */;
+		};
+		3450D72F75105A45F8A93477 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C9C0DA90353059FA0C52B658 /* AvianLens */;
+			targetProxy = E117C15D359A70F1D09FBBBD /* PBXContainerItemProxy */;
+		};
+		759A2081EA0EA85C1DA8DA47 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0BF2E55806CC8043FE85C545 /* AvianLensWatch */;
+			targetProxy = 7A218E373E5B5E892AF6725D /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		01A6F704FE8B36B87FC309A0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nathangillespie.avianlens.s3.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AvianLens.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AvianLens";
+			};
+			name = Debug;
+		};
 		0328A1599F7BD7DD90745314 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -330,16 +716,34 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.5.3;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.9;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		2F28420C63F544EA9C2B25AB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nathangillespie.avianlens.s3.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AvianLens.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AvianLens";
 			};
 			name = Release;
 		};
@@ -361,6 +765,22 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
+		};
+		5BD6526F0F5F5723CEF3D649 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = AvianLensWatch/AvianLensWatch.entitlements;
+				INFOPLIST_FILE = AvianLensWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.nathangillespie.avianlens.s3.watchkitapp;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
 		};
 		6218E0EE2FB3A64BBFB14F1E /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -417,19 +837,35 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.4.0;
+				MARKETING_VERSION = 1.5.3;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.9;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
 			};
 			name = Debug;
+		};
+		642539BB1193BCA8F94EDADD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = AvianLensWatch/AvianLensWatch.entitlements;
+				INFOPLIST_FILE = AvianLensWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.nathangillespie.avianlens.s3.watchkitapp;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
 		};
 		A42CD347A8ECDDC7C1195B41 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -450,6 +886,76 @@
 			};
 			name = Debug;
 		};
+		AB2760535DC0D54706C4941C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = AvianLensControls/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nathangillespie.avianlens.s3.controls;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B7BBBBAA6C626BF292A061F1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = AvianLensControls/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nathangillespie.avianlens.s3.controls;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		DFB966272AAA9686398F3699 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = AvianLensWatchWidgets/AvianLensWatchWidgets.entitlements;
+				INFOPLIST_FILE = AvianLensWatchWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nathangillespie.avianlens.s3.watchkitapp.widgets;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		E71B3D2C1237FEBA4A9F1B96 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = AvianLensWatchWidgets/AvianLensWatchWidgets.entitlements;
+				INFOPLIST_FILE = AvianLensWatchWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nathangillespie.avianlens.s3.watchkitapp.widgets;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -467,6 +973,42 @@
 			buildConfigurations = (
 				6218E0EE2FB3A64BBFB14F1E /* Debug */,
 				0328A1599F7BD7DD90745314 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		8B340C7A580157B96D52BAF8 /* Build configuration list for PBXNativeTarget "AvianLensTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				01A6F704FE8B36B87FC309A0 /* Debug */,
+				2F28420C63F544EA9C2B25AB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A147009AF0DA923B04033FF1 /* Build configuration list for PBXNativeTarget "AvianLensControls" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AB2760535DC0D54706C4941C /* Debug */,
+				B7BBBBAA6C626BF292A061F1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C033E06D34EFE097A1F64494 /* Build configuration list for PBXNativeTarget "AvianLensWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5BD6526F0F5F5723CEF3D649 /* Debug */,
+				642539BB1193BCA8F94EDADD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E254733D9B4B6A326AC638E4 /* Build configuration list for PBXNativeTarget "AvianLensWatchWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E71B3D2C1237FEBA4A9F1B96 /* Debug */,
+				DFB966272AAA9686398F3699 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

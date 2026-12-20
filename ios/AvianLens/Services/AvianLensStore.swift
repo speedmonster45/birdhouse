@@ -7,6 +7,8 @@ final class AvianLensStore: ObservableObject {
     private static let tourDoneKey = "avianlens_tour_done_v2"
     private static let showcaseKey = "avianlens_showcase_on_v2"
     private static let localSightingsFilename = "local_field_sightings.json"
+    private static let audioPhotoAttachmentsKey = "avianlens_audio_photo_attachments_v1"
+    private static let flagsSyncCooldownSec: TimeInterval = 300
 
     let networkGuard: LocalNetworkGuard
     let audioService: BirdAudioRecorderService
@@ -56,6 +58,9 @@ final class AvianLensStore: ObservableObject {
 
     private var pollTimer: AnyCancellable?
     private var hasInitializedShowcase = false
+    private var isAppActive: Bool = true
+    private var lastFlagsSyncDate: Date?
+    private var audioPhotoAttachments: [String: String] = [:]
 
     init(
         networkGuard: LocalNetworkGuard,
@@ -68,15 +73,31 @@ final class AvianLensStore: ObservableObject {
         self.flags = flags
         self.auth = auth
         loadLocalFieldSightings()
+        loadAudioPhotoAttachments()
         initShowcaseState(realCount: totalRealSightingsCount)
 
-        // Periodic refresh every 12 seconds while on Wi-Fi
+        // Periodic refresh every 12 seconds while active, on Wi-Fi, and at least one feeder is paired
         pollTimer = Timer.publish(every: 12, on: .main, in: .common)
             .autoconnect()
             .sink { [weak self] _ in
-                guard let self, self.networkGuard.isOnWiFi else { return }
+                guard let self,
+                      self.isAppActive,
+                      self.networkGuard.isOnWiFi,
+                      !self.networkGuard.pairedFeeders.isEmpty else { return }
                 Task { await self.refreshAll(isInitial: false) }
             }
+    }
+
+    func setAppActive(_ active: Bool) {
+        let wasInactive = !isAppActive
+        isAppActive = active
+        if active && wasInactive {
+            let needsFlagsSync = lastFlagsSyncDate.map { Date().timeIntervalSince($0) >= Self.flagsSyncCooldownSec } ?? true
+            let canPollHub = networkGuard.isOnWiFi && !networkGuard.pairedFeeders.isEmpty
+            if canPollHub || needsFlagsSync {
+                Task { await refreshAll(isInitial: false) }
+            }
+        }
     }
 
     // MARK: - Unified Effective Sightings & Life List
@@ -196,11 +217,24 @@ final class AvianLensStore: ObservableObject {
         let hubURL = networkGuard.activeHubURL
         let deviceId = networkGuard.activeDeviceId
 
-        // Sync flags from local hub (if reachable) or account server
-        if networkGuard.isOnWiFi, let validated = try? LocalNetworkGuard.validateLocalHubURL(hubURL) {
-            await flags.syncFromServer(baseURL: validated.absoluteString)
-        } else {
-            await flags.syncFromServer(baseURL: auth.accountServerURL)
+        // Sync flags & experiments on initial launch or after >= 5-minute cooldown (never every 12s)
+        let now = Date()
+        let shouldSyncFlags = isInitial || lastFlagsSyncDate.map { now.timeIntervalSince($0) >= Self.flagsSyncCooldownSec } ?? true
+        if shouldSyncFlags {
+            lastFlagsSyncDate = now
+            if !networkGuard.pairedFeeders.isEmpty,
+               networkGuard.isOnWiFi,
+               let validated = try? LocalNetworkGuard.validateLocalHubURL(hubURL) {
+                await flags.syncFromServer(baseURL: validated.absoluteString)
+            } else {
+                await flags.syncFromServer(baseURL: auth.accountServerURL)
+            }
+        }
+
+        // Do not poll local hub URLs when no feeder is paired
+        guard !networkGuard.pairedFeeders.isEmpty else {
+            hubConnected = false
+            return
         }
 
         // Strict LAN-only fetch: skip remote hub calls when off Wi-Fi (unless localhost simulator)
@@ -222,7 +256,7 @@ final class AvianLensStore: ObservableObject {
             let (sightings, an, status) = try await (sTask, aTask, fTask)
             let hadRealBefore = totalRealSightingsCount > 0
 
-            self.remoteSightings = sightings
+            self.remoteSightings = applyingLocalPhotoAttachments(sightings)
             self.analytics = an
             self.feederStatus = status
             self.hubConnected = true
@@ -255,7 +289,7 @@ final class AvianLensStore: ObservableObject {
             let fileURL = BirdAudioRecorderService.localAudioURL(for: fname)
             guard let data = try? Data(contentsOf: fileURL) else { continue }
             do {
-                _ = try await api.uploadAudioSighting(
+                let uploaded = try await api.uploadAudioSighting(
                     hubURL: hubURL,
                     audioData: data,
                     species: item.displaySpecies,
@@ -266,6 +300,9 @@ final class AvianLensStore: ObservableObject {
                     userNotes: item.userNotes,
                     locationLabel: item.locationLabel
                 )
+                if item.imagePath.hasPrefix("localfile://") {
+                    setLocalPhotoAttachment(item.imagePath, forSightingId: uploaded.sightingId)
+                }
                 localFieldSightings.removeAll { $0.id == item.id }
                 syncedCount += 1
             } catch {
@@ -276,7 +313,7 @@ final class AvianLensStore: ObservableObject {
             saveLocalFieldSightings()
             showToast("Synced \(syncedCount) on-the-go bird song\(syncedCount == 1 ? "" : "s") to your home hub!")
             if let refreshed = try? await api.fetchSightings(hubURL: hubURL) {
-                self.remoteSightings = refreshed
+                self.remoteSightings = applyingLocalPhotoAttachments(refreshed)
             }
         }
     }
@@ -384,23 +421,9 @@ final class AvianLensStore: ObservableObject {
         }
 
         // 2. Push any local catches / hub sightings to the user's cloud Life List
-        let toUpload = (localFieldSightings + remoteSightings).filter { !$0.isSample && $0.isBird }.map { s -> [String: Any] in
-            [
-                "id": s.id,
-                "species": s.displaySpecies,
-                "media_type": s.mediaType.rawValue,
-                "confidence": s.classifierConfidence,
-                "timestamp": Int(s.timestamp),
-                "location_label": s.locationLabel,
-                "field_note": s.fieldNote,
-                "user_notes": s.userNotes,
-                "image_url": s.imagePath.hasPrefix("http") ? s.imagePath : "",
-                "audio_url": s.audioPath.hasPrefix("http") ? s.audioPath : "",
-                "audio_duration_sec": s.audioDurationSec,
-                "favorite": s.favorite,
-                "source_device": s.deviceId
-            ]
-        }
+        let toUpload = (localFieldSightings + remoteSightings)
+            .filter { !$0.isSample && $0.isBird }
+            .map { lifeListPayload(for: $0) }
         if !toUpload.isEmpty {
             await auth.upsertUserLifeListEntries(toUpload)
         }
@@ -701,6 +724,24 @@ final class AvianLensStore: ObservableObject {
 
     // MARK: - Sightings Edits & Favorites
 
+    private func lifeListPayload(for s: Sighting) -> [String: Any] {
+        [
+            "id": s.id,
+            "species": s.displaySpecies,
+            "media_type": s.mediaType.rawValue,
+            "confidence": s.classifierConfidence,
+            "timestamp": Int(s.timestamp),
+            "location_label": s.locationLabel,
+            "field_note": s.fieldNote,
+            "user_notes": s.userNotes,
+            "image_url": s.imagePath.hasPrefix("http") ? s.imagePath : "",
+            "audio_url": s.audioPath.hasPrefix("http") ? s.audioPath : "",
+            "audio_duration_sec": s.audioDurationSec,
+            "favorite": s.favorite,
+            "source_device": s.deviceId
+        ]
+    }
+
     func toggleFavorite(for sighting: Sighting) async {
         let nextFav = !sighting.favorite
         if sighting.isSample {
@@ -709,33 +750,101 @@ final class AvianLensStore: ObservableObject {
             }
             return
         }
-        if sighting.isLocalOnly {
-            if let idx = localFieldSightings.firstIndex(where: { $0.id == sighting.id }) {
-                localFieldSightings[idx].favorite = nextFav
-                saveLocalFieldSightings()
-            }
-            return
+
+        let isInLocal = sighting.isLocalOnly || localFieldSightings.contains(where: { $0.id == sighting.id })
+        let isInRemote = remoteSightings.contains(where: { $0.id == sighting.id })
+        let isInCloud = cloudSyncedSightings.contains(where: { $0.id == sighting.id })
+
+        var updatedEntry: Sighting?
+        if let idx = localFieldSightings.firstIndex(where: { $0.id == sighting.id }) {
+            localFieldSightings[idx].favorite = nextFav
+            saveLocalFieldSightings()
+            updatedEntry = localFieldSightings[idx]
+        }
+        if let idx = cloudSyncedSightings.firstIndex(where: { $0.id == sighting.id }) {
+            cloudSyncedSightings[idx].favorite = nextFav
+            updatedEntry = updatedEntry ?? cloudSyncedSightings[idx]
         }
         if let idx = remoteSightings.firstIndex(where: { $0.id == sighting.id }) {
             remoteSightings[idx].favorite = nextFav
+            updatedEntry = updatedEntry ?? remoteSightings[idx]
         }
-        try? await api.patchSighting(hubURL: networkGuard.activeHubURL, sightingId: sighting.id, favorite: nextFav)
+
+        if isInRemote {
+            try? await api.patchSighting(hubURL: networkGuard.activeHubURL, sightingId: sighting.id, favorite: nextFav)
+        }
+        if auth.isSignedIn, (isInCloud || isInLocal || isInRemote) {
+            let payloadTarget: Sighting
+            if let entry = updatedEntry {
+                payloadTarget = entry
+            } else {
+                var copy = sighting
+                copy.favorite = nextFav
+                payloadTarget = copy
+            }
+            let ok = await auth.upsertUserLifeListEntries([lifeListPayload(for: payloadTarget)])
+            if !ok && isInCloud && !isInLocal && !isInRemote {
+                if let idx = cloudSyncedSightings.firstIndex(where: { $0.id == sighting.id }) {
+                    cloudSyncedSightings[idx].favorite = !nextFav
+                }
+                showAlert(title: "Sync Failed", message: "Could not update favorite on your cloud Life List.")
+            }
+        }
     }
 
     func updateSighting(_ sighting: Sighting, species: String, userNotes: String) async {
         let cleanSpecies = species.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanNotes = userNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanSpecies.isEmpty else {
+            showAlert(title: "Invalid Species", message: "Species name cannot be empty.")
+            return
+        }
 
-        if sighting.isLocalOnly {
+        let isInLocal = sighting.isLocalOnly || localFieldSightings.contains(where: { $0.id == sighting.id })
+        let isInRemote = remoteSightings.contains(where: { $0.id == sighting.id })
+        let isInCloud = cloudSyncedSightings.contains(where: { $0.id == sighting.id })
+
+        if isInLocal {
+            var updated: Sighting?
             if let idx = localFieldSightings.firstIndex(where: { $0.id == sighting.id }) {
                 localFieldSightings[idx].userCorrectedSpecies = cleanSpecies
                 localFieldSightings[idx].verifiedSpecies = cleanSpecies
                 localFieldSightings[idx].userNotes = cleanNotes
                 saveLocalFieldSightings()
+                updated = localFieldSightings[idx]
+            }
+            if let idx = cloudSyncedSightings.firstIndex(where: { $0.id == sighting.id }) {
+                cloudSyncedSightings[idx].userCorrectedSpecies = cleanSpecies
+                cloudSyncedSightings[idx].verifiedSpecies = cleanSpecies
+                cloudSyncedSightings[idx].userNotes = cleanNotes
+                updated = updated ?? cloudSyncedSightings[idx]
+            }
+            if auth.isSignedIn, let entry = updated {
+                await auth.upsertUserLifeListEntries([lifeListPayload(for: entry)])
             }
             showToast("Updated field entry.")
             return
         }
+
+        if isInCloud && !isInRemote {
+            guard let idx = cloudSyncedSightings.firstIndex(where: { $0.id == sighting.id }) else { return }
+            let previous = cloudSyncedSightings[idx]
+            var updated = previous
+            updated.userCorrectedSpecies = cleanSpecies
+            updated.verifiedSpecies = cleanSpecies
+            updated.userNotes = cleanNotes
+            cloudSyncedSightings[idx] = updated
+
+            let ok = await auth.upsertUserLifeListEntries([lifeListPayload(for: updated)])
+            if ok {
+                showToast("Saved changes to cloud Life List.")
+            } else {
+                cloudSyncedSightings[idx] = previous
+                showAlert(title: "Update Failed", message: "Could not save changes to your cloud Life List.")
+            }
+            return
+        }
+
         do {
             try await api.patchSighting(
                 hubURL: networkGuard.activeHubURL,
@@ -743,6 +852,19 @@ final class AvianLensStore: ObservableObject {
                 species: cleanSpecies,
                 userNotes: cleanNotes
             )
+            if let idx = remoteSightings.firstIndex(where: { $0.id == sighting.id }) {
+                remoteSightings[idx].userCorrectedSpecies = cleanSpecies
+                remoteSightings[idx].verifiedSpecies = cleanSpecies
+                remoteSightings[idx].userNotes = cleanNotes
+            }
+            if let idx = cloudSyncedSightings.firstIndex(where: { $0.id == sighting.id }) {
+                cloudSyncedSightings[idx].userCorrectedSpecies = cleanSpecies
+                cloudSyncedSightings[idx].verifiedSpecies = cleanSpecies
+                cloudSyncedSightings[idx].userNotes = cleanNotes
+                if auth.isSignedIn {
+                    await auth.upsertUserLifeListEntries([lifeListPayload(for: cloudSyncedSightings[idx])])
+                }
+            }
             await refreshAll()
             showToast("Saved changes.")
         } catch {
@@ -751,7 +873,11 @@ final class AvianLensStore: ObservableObject {
     }
 
     func deleteSighting(_ sighting: Sighting) async {
-        if sighting.isLocalOnly {
+        let isInLocal = sighting.isLocalOnly || localFieldSightings.contains(where: { $0.id == sighting.id })
+        let isInRemote = remoteSightings.contains(where: { $0.id == sighting.id })
+        let isInCloud = cloudSyncedSightings.contains(where: { $0.id == sighting.id })
+
+        if isInLocal {
             if let fname = sighting.localAudioFilename {
                 try? FileManager.default.removeItem(at: BirdAudioRecorderService.localAudioURL(for: fname))
             }
@@ -759,14 +885,37 @@ final class AvianLensStore: ObservableObject {
                 let pName = String(sighting.imagePath.dropFirst("localfile://".count))
                 try? FileManager.default.removeItem(at: Self.localPhotoURL(for: pName))
             }
+            removeLocalPhotoAttachment(forSightingId: sighting.id)
             localFieldSightings.removeAll { $0.id == sighting.id }
             saveLocalFieldSightings()
+            if isInCloud || auth.isSignedIn {
+                await auth.deleteUserLifeListEntry(id: sighting.id)
+                cloudSyncedSightings.removeAll { $0.id == sighting.id }
+            }
             showToast("Deleted field entry.")
             return
         }
+
+        if isInCloud && !isInRemote {
+            let ok = await auth.deleteUserLifeListEntry(id: sighting.id)
+            if ok {
+                removeLocalPhotoAttachment(forSightingId: sighting.id)
+                cloudSyncedSightings.removeAll { $0.id == sighting.id }
+                showToast("Deleted synced sighting.")
+            } else {
+                showAlert(title: "Delete Failed", message: "Could not delete sighting from your cloud Life List.")
+            }
+            return
+        }
+
         do {
             try await api.deleteSighting(hubURL: networkGuard.activeHubURL, sightingId: sighting.id)
+            removeLocalPhotoAttachment(forSightingId: sighting.id)
             remoteSightings.removeAll { $0.id == sighting.id }
+            if isInCloud || auth.isSignedIn {
+                await auth.deleteUserLifeListEntry(id: sighting.id)
+                cloudSyncedSightings.removeAll { $0.id == sighting.id }
+            }
             await refreshAll()
             showToast("Deleted sighting.")
         } catch {
@@ -815,12 +964,18 @@ final class AvianLensStore: ObservableObject {
             ? "On the Go"
             : locationLabel.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        // Always persist any attached photo locally BEFORE attempting hub upload so it is never discarded
+        var localPhotoPath = ""
+        if let photoData = attachedPhotoData, let photoFile = saveLocalPhotoData(photoData) {
+            localPhotoPath = "localfile://\(photoFile)"
+        }
+
         // Try immediate sync if home hub is reachable on Wi-Fi, otherwise save locally for offline use & auto-sync!
         if hubConnected,
            let validURL = try? LocalNetworkGuard.validateLocalHubURL(networkGuard.activeHubURL),
            let data = try? Data(contentsOf: recording.fileURL) {
             do {
-                _ = try await api.uploadAudioSighting(
+                let uploaded = try await api.uploadAudioSighting(
                     hubURL: validURL.absoluteString,
                     audioData: data,
                     species: finalSpecies,
@@ -831,18 +986,18 @@ final class AvianLensStore: ObservableObject {
                     userNotes: userNotes,
                     locationLabel: finalLocation
                 )
+                if !localPhotoPath.isEmpty {
+                    setLocalPhotoAttachment(localPhotoPath, forSightingId: uploaded.sightingId)
+                }
                 autoClearSamplesOnRealCapture()
-                showToast("Added \(finalSpecies) song to Life List & synced to hub!")
+                showToast(localPhotoPath.isEmpty
+                    ? "Added \(finalSpecies) song to Life List & synced to hub!"
+                    : "Added \(finalSpecies) song + photo to Life List & synced to hub!")
                 await refreshAll()
                 return
             } catch {
                 // Fall through to local offline persistence so the catch is never lost!
             }
-        }
-
-        var localPhotoPath = ""
-        if let photoData = attachedPhotoData, let photoFile = saveLocalPhotoData(photoData) {
-            localPhotoPath = "localfile://\(photoFile)"
         }
 
         let newSighting = Sighting(
@@ -898,6 +1053,61 @@ final class AvianLensStore: ObservableObject {
     private func saveLocalFieldSightings() {
         if let data = try? JSONEncoder().encode(localFieldSightings) {
             try? data.write(to: Self.localSightingsURL, options: .atomic)
+        }
+    }
+
+    private func loadAudioPhotoAttachments() {
+        if let saved = UserDefaults.standard.dictionary(forKey: Self.audioPhotoAttachmentsKey) as? [String: String] {
+            audioPhotoAttachments = saved
+        }
+    }
+
+    private func setLocalPhotoAttachment(_ localPhotoPath: String, forSightingId id: String) {
+        audioPhotoAttachments[id] = localPhotoPath
+        UserDefaults.standard.set(audioPhotoAttachments, forKey: Self.audioPhotoAttachmentsKey)
+    }
+
+    private func removeLocalPhotoAttachment(forSightingId id: String) {
+        guard let existing = audioPhotoAttachments.removeValue(forKey: id) else { return }
+        UserDefaults.standard.set(audioPhotoAttachments, forKey: Self.audioPhotoAttachmentsKey)
+        if existing.hasPrefix("localfile://") {
+            let pName = String(existing.dropFirst("localfile://".count))
+            try? FileManager.default.removeItem(at: Self.localPhotoURL(for: pName))
+        }
+    }
+
+    private func applyingLocalPhotoAttachments(_ sightings: [Sighting]) -> [Sighting] {
+        guard !audioPhotoAttachments.isEmpty else { return sightings }
+        return sightings.map { s in
+            guard s.imagePath.isEmpty, let attached = audioPhotoAttachments[s.id] else { return s }
+            return Sighting(
+                id: s.id,
+                deviceId: s.deviceId,
+                timestamp: s.timestamp,
+                imagePath: attached,
+                thumbPath: s.thumbPath,
+                triggerReason: s.triggerReason,
+                distanceMm: s.distanceMm,
+                classifierSpecies: s.classifierSpecies,
+                classifierConfidence: s.classifierConfidence,
+                top3Json: s.top3Json,
+                verifiedSpecies: s.verifiedSpecies,
+                isBird: s.isBird,
+                plumageNotes: s.plumageNotes,
+                behavior: s.behavior,
+                fieldNote: s.fieldNote,
+                seedLow: s.seedLow,
+                userCorrectedSpecies: s.userCorrectedSpecies,
+                favorite: s.favorite,
+                userNotes: s.userNotes,
+                mediaType: s.mediaType,
+                audioPath: s.audioPath,
+                audioDurationSec: s.audioDurationSec,
+                locationLabel: s.locationLabel,
+                isSample: s.isSample,
+                isLocalOnly: s.isLocalOnly,
+                localAudioFilename: s.localAudioFilename
+            )
         }
     }
 
