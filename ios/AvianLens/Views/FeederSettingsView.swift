@@ -11,9 +11,10 @@ struct FeederSettingsView: View {
 
     @State private var cooldownText: String = "30"
     @State private var showManualPairAlert = false
-    @State private var newDeviceId = "feeder-01"
+    @State private var useCloudHubMode = true
+    @State private var newDeviceId = "feeder-4480"
     @State private var newDisplayName = "Backyard Feeder"
-    @State private var newHubURL = "http://avianlens.local:8000"
+    @State private var newHubURL = LocalNetworkGuard.defaultCloudHubURL
     @State private var newApiKey = ""
     @State private var manualPairError: String?
     @State private var showLegalSheet = false
@@ -138,6 +139,16 @@ struct FeederSettingsView: View {
                                     }
 
                                     Button {
+                                        networkGuard.toggleFavoriteFeeder(feeder)
+                                        store.showToast(!feeder.isFavorite ? "⭐ \(feeder.displayName) is now your Home Live Feed" : "Removed \(feeder.displayName) from Favorites")
+                                    } label: {
+                                        Image(systemName: feeder.isFavorite ? "star.fill" : "star")
+                                            .font(.system(size: 14))
+                                            .foregroundColor(feeder.isFavorite ? Color(hex: 0xF59E0B) : p.inkSoft)
+                                    }
+                                    .accessibilityLabel(feeder.isFavorite ? "Unfavorite \(feeder.displayName)" : "Favorite \(feeder.displayName)")
+
+                                    Button {
                                         networkGuard.removePairedFeeder(feeder)
                                     } label: {
                                         Image(systemName: "trash")
@@ -169,10 +180,9 @@ struct FeederSettingsView: View {
                         }
 
                         Button {
-                            networkGuard.startLocalDiscovery()
                             showManualPairAlert = true
                         } label: {
-                            Label("Add Local", systemImage: "plus")
+                            Label("Add Feeder", systemImage: "plus")
                                 .font(.system(size: 13, weight: .bold))
                                 .padding(.horizontal, 13)
                                 .padding(.vertical, 10)
@@ -199,7 +209,7 @@ struct FeederSettingsView: View {
                         .foregroundColor(p.inkSoft)
 
                     telemetryRow("Active Device", networkGuard.activeFeeder?.deviceId ?? "None Paired", palette: p)
-                    telemetryRow("Connection", st.online ? "Online (Local Wi-Fi)" : (store.hubConnected ? "Deep Sleep / Bench" : "Hub Unreachable"), palette: p)
+                    telemetryRow("Connection", st.online ? (LocalNetworkGuard.isOfficialAvianLensCloudURL(networkGuard.activeHubURL) ? "Online (AvianLens Cloud)" : "Online (Local Wi-Fi)") : (store.hubConnected ? "Deep Sleep / Bench" : "Hub Unreachable"), palette: p)
                     telemetryRow("Battery", st.batteryMv > 0 ? "\(st.batteryPct)% (\(st.batteryMv) mV)" : "USB-C / Waiting", palette: p)
                     telemetryRow("Wi-Fi Signal", st.rssi != 0 ? "\(st.rssi) dBm" : "Direct / Standby", palette: p)
                     telemetryRow("Firmware", "v\(st.fwVersion)", palette: p)
@@ -238,6 +248,21 @@ struct FeederSettingsView: View {
                         }
                     }
                     .padding(.top, 6)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            store.openLiveFeed()
+                        } label: {
+                            Label("Watch Live Feeder Feed", systemImage: "video.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(p.surfaceAlt)
+                                .foregroundColor(p.ink)
+                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(p.border, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 11))
+                        }
+                    }
 
                     if !networkGuard.canRemoteControlActiveFeeder {
                         Text("🔒 Remote camera controls are disabled while away from your home Wi-Fi so only local-network devices can be operated.")
@@ -763,51 +788,64 @@ struct FeederSettingsView: View {
     private func manualLocalPairSheet(palette p: SanctuaryPalette) -> some View {
         NavigationStack {
             Form {
-                Section {
-                    ForEach(networkGuard.discoveredHubs) { hub in
-                        Button {
-                            newHubURL = hub.baseURL
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(hub.name).foregroundColor(p.ink)
-                                    Text(hub.baseURL).font(.caption).foregroundColor(p.inkSoft)
-                                }
-                                Spacer()
-                                if newHubURL == hub.baseURL {
-                                    Image(systemName: "checkmark").foregroundColor(p.accent)
-                                }
-                            }
-                        }
+                Section("Connection Mode") {
+                    Picker("Backend", selection: $useCloudHubMode) {
+                        Text("AvianLens Cloud (Render)").tag(true)
+                        Text("Local Home Hub").tag(false)
                     }
-
-                    Button {
-                        networkGuard.startLocalDiscovery()
-                    } label: {
-                        HStack(spacing: 8) {
-                            if networkGuard.isScanningLAN {
-                                ProgressView()
-                            } else {
-                                Image(systemName: "bonjour")
-                            }
-                            Text(networkGuard.isScanningLAN ? "Scanning Local Wi-Fi..." : "Scan Local Network")
-                        }
+                    .pickerStyle(.segmented)
+                    .onChange(of: useCloudHubMode) { _, isCloud in
+                        newHubURL = isCloud ? LocalNetworkGuard.defaultCloudHubURL : "http://avianlens.local:8000"
                     }
-                    .disabled(networkGuard.isScanningLAN)
-                } header: {
-                    Text("Discovered on This Local Wi-Fi")
                 }
 
-                Section("Authorize Specific Local Feeder") {
+                if !useCloudHubMode {
+                    Section {
+                        ForEach(networkGuard.discoveredHubs) { hub in
+                            Button {
+                                newHubURL = hub.baseURL
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading) {
+                                        Text(hub.name).foregroundColor(p.ink)
+                                        Text(hub.baseURL).font(.caption).foregroundColor(p.inkSoft)
+                                    }
+                                    Spacer()
+                                    if newHubURL == hub.baseURL {
+                                        Image(systemName: "checkmark").foregroundColor(p.accent)
+                                    }
+                                }
+                            }
+                        }
+
+                        Button {
+                            networkGuard.startLocalDiscovery()
+                        } label: {
+                            HStack(spacing: 8) {
+                                if networkGuard.isScanningLAN {
+                                    ProgressView()
+                                } else {
+                                    Image(systemName: "bonjour")
+                                }
+                                Text(networkGuard.isScanningLAN ? "Scanning Local Wi-Fi..." : "Scan Local Network")
+                            }
+                        }
+                        .disabled(networkGuard.isScanningLAN)
+                    } header: {
+                        Text("Discovered on This Local Wi-Fi")
+                    }
+                }
+
+                Section("Authorize Feeder") {
                     TextField("Friendly Name (e.g. Deck Feeder)", text: $newDisplayName)
-                    TextField("Feeder Device ID (e.g. feeder-01)", text: $newDeviceId)
+                    TextField("Feeder Device ID (e.g. feeder-4480)", text: $newDeviceId)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    TextField("Local Hub URL (avianlens.local or 192.168.x.x)", text: $newHubURL)
+                    TextField("Backend URL", text: $newHubURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                    SecureField("Hub API Key", text: $newApiKey)
+                    SecureField("Feeder API Key", text: $newApiKey)
                 }
 
                 if let err = manualPairError {
@@ -819,12 +857,12 @@ struct FeederSettingsView: View {
                 }
 
                 Section {
-                    Text("Only private local-network URLs (.local, 192.168.x.x, 10.x.x.x, 172.16–31.x.x) are allowed. External/WAN addresses are blocked automatically.")
+                    Text("Allows official AvianLens HTTPS Cloud (avianlens-prod.onrender.com) or private local-network URLs (.local, 192.168.x.x, 10.x.x.x). Arbitrary public hosts are blocked automatically.")
                         .font(.footnote)
                         .foregroundColor(p.inkSoft)
                 }
             }
-            .navigationTitle("Add Local Feeder")
+            .navigationTitle("Add Feeder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

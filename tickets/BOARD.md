@@ -2,7 +2,7 @@
 
 > **Auto-generated** by `python3 scripts/ticket_board.py`. Do not hand-edit this file in parallel lanes; edit your individual `tickets/T-XXX.md` file instead.
 
-**Summary:** 20 total tickets — `done`: 16, `in_progress`: 1, `todo`: 3
+**Summary:** 23 total tickets — `done`: 19, `in_progress`: 1, `todo`: 3
 
 See [CONCURRENCY_PROTOCOL.md](CONCURRENCY_PROTOCOL.md) for git worktree & file-isolation rules.
 
@@ -36,6 +36,7 @@ See [CONCURRENCY_PROTOCOL.md](CONCURRENCY_PROTOCOL.md) for git worktree & file-i
 |---|---|---|---|---|---|
 | [T-014](T-014.md) | **P0** | `done` | Sequential (Integrator) | Merge Wave 1 Lanes, Update project.yml (PrivacyInfo + XCTest Target), Regen Xcode Project & Build | T-005, T-008, T-010, T-012, T-013 |
 | [T-015](T-015.md) | **P0** | `done` | Sequential (Integrator) | End-to-End Automated Verification Suite & Live Render Deployment Smoke Test | T-014 |
+| [T-021](T-021.md) | **P1** | `done` | Sequential (Integrator) | In-App Live LAN Camera Preview, Official Render Cloud Feeder Hub Support & BLE 2.4 GHz Wi-Fi Autofill | T-015 |
 
 ## Wave 3 (Hardware & App Store Release)
 
@@ -50,3 +51,10 @@ See [CONCURRENCY_PROTOCOL.md](CONCURRENCY_PROTOCOL.md) for git worktree & file-i
 |---|---|---|---|---|---|
 | [T-018](T-018.md) | **P2** | `todo` | Post-Launch (Android) | Fix Android API Contract, Auth & Network Security Config | T-002 |
 | [T-019](T-019.md) | **P3** | `todo` | Post-Launch (Infra) | Stabilize or Archive rust-ingest Prototype & Multi-Shard DB Wiring | T-015 |
+
+## Unassigned
+
+| ID | Pri | Status | Lane | Title | Depends On |
+|---|---|---|---|---|---|
+| [T-022](T-022.md) | **P1** | `done` | B + D (ESP32 Firmware + iOS App) | 1-Tap Wi-Fi Auto-Discovery (mDNS), Passive BLE Detection & Live Feeder Feed | [T-021] |
+| [T-023](T-023.md) | **P1** | `done` | D (iOS App — Release 1.6.0) | v1.6.0 Home Screen Inline Live Feed, Favorite Camera Priority & Camera Icon Hone-In | [T-022] |

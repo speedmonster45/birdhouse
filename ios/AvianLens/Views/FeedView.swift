@@ -4,6 +4,7 @@ struct FeedView: View {
     @EnvironmentObject var theme: ThemeManager
     @EnvironmentObject var audioService: BirdAudioRecorderService
     @EnvironmentObject var flags: FeatureFlagStore
+    @EnvironmentObject var networkGuard: LocalNetworkGuard
     @EnvironmentObject var store: AvianLensStore
 
     @State private var searchQuery: String = ""
@@ -20,6 +21,7 @@ struct FeedView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ParallaxScrollTracker()
+                HomeLiveFeedCard()
                 BentoStatsView()
 
                 if flags.devActivityForecast {

@@ -126,6 +126,9 @@ struct RootTabView: View {
         .sheet(isPresented: $store.isWiFiSetupOpen) {
             WiFiSetupSheet()
         }
+        .sheet(isPresented: $store.isLiveFeedOpen) {
+            LiveFeederPreviewSheet()
+        }
         .sheet(isPresented: $store.isPhoneCameraOpen) {
             PhoneCameraCaptureView()
         }

@@ -325,6 +325,51 @@ struct PairedFeeder: Identifiable, Codable, Hashable {
     var pairedAt: Date
     var lastVerifiedLocalIP: String?
     var networkLabel: String
+    var isFavorite: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case deviceId, displayName, hubURL, pairedAt, lastVerifiedLocalIP, networkLabel, isFavorite
+    }
+
+    init(
+        deviceId: String,
+        displayName: String,
+        hubURL: String,
+        pairedAt: Date,
+        lastVerifiedLocalIP: String? = nil,
+        networkLabel: String = "Home Wi-Fi",
+        isFavorite: Bool = false
+    ) {
+        self.deviceId = deviceId
+        self.displayName = displayName
+        self.hubURL = hubURL
+        self.pairedAt = pairedAt
+        self.lastVerifiedLocalIP = lastVerifiedLocalIP
+        self.networkLabel = networkLabel
+        self.isFavorite = isFavorite
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        deviceId = try c.decode(String.self, forKey: .deviceId)
+        displayName = try c.decode(String.self, forKey: .displayName)
+        hubURL = try c.decode(String.self, forKey: .hubURL)
+        pairedAt = try c.decode(Date.self, forKey: .pairedAt)
+        lastVerifiedLocalIP = try c.decodeIfPresent(String.self, forKey: .lastVerifiedLocalIP)
+        networkLabel = try c.decodeIfPresent(String.self, forKey: .networkLabel) ?? "Home Wi-Fi"
+        isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
+    }
+}
+
+/// Resolved target camera feed for the Home Screen live view and full-screen "Hone In" viewer.
+/// Selection priority (v1.6.0): first favorited paired feeder -> first paired feeder -> first LAN-discovered feeder.
+struct PreferredLiveCameraFeed: Equatable {
+    let deviceId: String
+    let displayName: String
+    let cameraHost: String
+    let isFavorite: Bool
+    let pairedFeederId: String?
+    let isDiscoveredOnly: Bool
 }
 
 struct DiscoveredLocalHub: Identifiable, Hashable {
@@ -335,6 +380,39 @@ struct DiscoveredLocalHub: Identifiable, Hashable {
 
     var baseURL: String {
         "http://\(host):\(port)"
+    }
+}
+
+/// An ESP32-S3 bird feeder automatically discovered on the user's home Wi-Fi via mDNS (`_avianlens._tcp`).
+struct DiscoveredFeederOnLAN: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let host: String
+    let port: Int
+    let deviceId: String
+    let apiUrl: String
+    let fwVersion: String
+    let supportsLiveFeed: Bool
+
+    var cameraBaseURL: String {
+        port == 80 ? "http://\(host)" : "http://\(host):\(port)"
+    }
+}
+
+struct LocalFeederInfoResponse: Codable {
+    let deviceId: String
+    let fwVersion: String
+    let ip: String
+    let rssi: Int
+    let apiUrl: String
+    let liveFeed: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case ip, rssi
+        case deviceId = "device_id"
+        case fwVersion = "fw_version"
+        case apiUrl = "api_url"
+        case liveFeed = "live_feed"
     }
 }
 

@@ -20,6 +20,8 @@ final class AvianLensStore: ObservableObject {
     @Published var selectedTab: AppTab = .feed
     @Published var is3DShowcaseOpen: Bool = false
     @Published var isWiFiSetupOpen: Bool = false
+    @Published var isLiveFeedOpen: Bool = false
+    @Published var focusedLiveFeederHost: String? = nil
     @Published var isPhoneCameraOpen: Bool = false
     @Published var isAccountSheetOpen: Bool = false
     @Published var isABLabOpen: Bool = false
@@ -37,6 +39,11 @@ final class AvianLensStore: ObservableObject {
     @Published var sampleSightings: [Sighting] = SampleData.makeSamples()
 
     private weak var themeManager: ThemeManager?
+
+    func openLiveFeed(host: String? = nil) {
+        focusedLiveFeederHost = host
+        isLiveFeedOpen = true
+    }
 
     func attachThemeManager(_ tm: ThemeManager) {
         self.themeManager = tm
@@ -237,13 +244,14 @@ final class AvianLensStore: ObservableObject {
             return
         }
 
-        // Strict LAN-only fetch: skip remote hub calls when off Wi-Fi (unless localhost simulator)
-        guard let validated = try? LocalNetworkGuard.validateLocalHubURL(hubURL) else {
+        // Allow local LAN hub on Wi-Fi OR official AvianLens HTTPS Cloud (Render)
+        guard let validated = try? LocalNetworkGuard.validateFeederHubURL(hubURL) else {
             hubConnected = false
             return
         }
+        let isOfficialCloud = LocalNetworkGuard.isOfficialAvianLensCloudURL(validated.absoluteString)
         let isLoopback = validated.host == "localhost" || validated.host == "127.0.0.1"
-        guard networkGuard.isOnWiFi || isLoopback else {
+        guard isOfficialCloud || networkGuard.isOnWiFi || isLoopback else {
             hubConnected = false
             return
         }
@@ -581,8 +589,8 @@ final class AvianLensStore: ObservableObject {
     func classifyPhonePhotoOnServer(jpegData: Data, locationLabel: String) async -> MobilePhotoUploadResponse? {
         // Prefer local home hub on Wi-Fi; fall back to Production account server when on the go!
         let targetURL: URL?
-        if hubConnected, let local = try? LocalNetworkGuard.validateLocalHubURL(networkGuard.activeHubURL) {
-            targetURL = local
+        if hubConnected, let hub = try? LocalNetworkGuard.validateFeederHubURL(networkGuard.activeHubURL) {
+            targetURL = hub
         } else {
             targetURL = URL(string: auth.accountServerURL)
         }
@@ -614,7 +622,7 @@ final class AvianLensStore: ObservableObject {
             : locationLabel.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // Try uploading directly to connected hub (or signed-in Prod account server)
-        if hubConnected, let validURL = try? LocalNetworkGuard.validateLocalHubURL(networkGuard.activeHubURL) {
+        if hubConnected, let validURL = try? LocalNetworkGuard.validateFeederHubURL(networkGuard.activeHubURL) {
             if let _ = try? await api.uploadMobileBirdPhoto(
                 baseURL: validURL,
                 jpegData: jpegData,
@@ -690,7 +698,9 @@ final class AvianLensStore: ObservableObject {
                 sightingId: rejected.id,
                 species: speciesName,
                 confidence: rejected.confidence,
-                deviceId: networkGuard.activeDeviceId
+                deviceId: networkGuard.activeDeviceId,
+                apiKey: auth.apiKey,
+                bearerToken: self.auth.sessionToken
             )
             lastRejected = nil
             autoClearSamplesOnRealCapture()
@@ -771,7 +781,13 @@ final class AvianLensStore: ObservableObject {
         }
 
         if isInRemote {
-            try? await api.patchSighting(hubURL: networkGuard.activeHubURL, sightingId: sighting.id, favorite: nextFav)
+            try? await api.patchSighting(
+                hubURL: networkGuard.activeHubURL,
+                sightingId: sighting.id,
+                favorite: nextFav,
+                apiKey: networkGuard.activeApiKey,
+                bearerToken: auth.sessionToken
+            )
         }
         if auth.isSignedIn, (isInCloud || isInLocal || isInRemote) {
             let payloadTarget: Sighting
@@ -850,7 +866,9 @@ final class AvianLensStore: ObservableObject {
                 hubURL: networkGuard.activeHubURL,
                 sightingId: sighting.id,
                 species: cleanSpecies,
-                userNotes: cleanNotes
+                userNotes: cleanNotes,
+                apiKey: networkGuard.activeApiKey,
+                bearerToken: auth.sessionToken
             )
             if let idx = remoteSightings.firstIndex(where: { $0.id == sighting.id }) {
                 remoteSightings[idx].userCorrectedSpecies = cleanSpecies
@@ -909,7 +927,12 @@ final class AvianLensStore: ObservableObject {
         }
 
         do {
-            try await api.deleteSighting(hubURL: networkGuard.activeHubURL, sightingId: sighting.id)
+            try await api.deleteSighting(
+                hubURL: networkGuard.activeHubURL,
+                sightingId: sighting.id,
+                apiKey: networkGuard.activeApiKey,
+                bearerToken: auth.sessionToken
+            )
             removeLocalPhotoAttachment(forSightingId: sighting.id)
             remoteSightings.removeAll { $0.id == sighting.id }
             if isInCloud || auth.isSignedIn {
@@ -927,7 +950,7 @@ final class AvianLensStore: ObservableObject {
 
     func identifyCapturedAudioWithHub(_ recording: CapturedBirdRecording) async -> AudioIdentificationResult? {
         guard hubConnected,
-              let url = try? LocalNetworkGuard.validateLocalHubURL(networkGuard.activeHubURL),
+              let url = try? LocalNetworkGuard.validateFeederHubURL(networkGuard.activeHubURL),
               let data = try? Data(contentsOf: recording.fileURL) else {
             return nil
         }

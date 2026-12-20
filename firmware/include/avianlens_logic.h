@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace avianlens {
 
@@ -187,6 +188,75 @@ inline bool constantTimeHexEquals(const std::string& expectedHex, const std::str
         diff |= static_cast<unsigned char>(a[i] ^ b[i]);
     }
     return diff == 0;
+}
+
+struct WifiScanEntry {
+    std::string ssid;
+    int rssi;
+};
+
+inline std::string escapeJsonString(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size() + 4);
+    for (unsigned char ch : raw) {
+        if (ch == '"') {
+            out += "\\\"";
+        } else if (ch == '\\') {
+            out += "\\\\";
+        } else if (ch >= 0x20 && ch <= 0x7E) {
+            out.push_back(static_cast<char>(ch));
+        }
+    }
+    return out;
+}
+
+// Deduplicates mesh SSIDs (keeping strongest RSSI), sorts strongest-first, and
+// serializes compact BLE GATT JSON: [{"s":"505WiFi","r":-57},...]
+inline std::vector<WifiScanEntry> deduplicateAndSortWifiScans(const std::vector<WifiScanEntry>& raw,
+                                                              size_t maxEntries = 10) {
+    std::vector<WifiScanEntry> dedup;
+    for (const auto& item : raw) {
+        if (item.ssid.empty()) continue;
+        bool merged = false;
+        for (auto& existing : dedup) {
+            if (existing.ssid == item.ssid) {
+                if (item.rssi > existing.rssi) {
+                    existing.rssi = item.rssi;
+                }
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) {
+            dedup.push_back(item);
+        }
+    }
+    std::sort(dedup.begin(), dedup.end(), [](const WifiScanEntry& a, const WifiScanEntry& b) {
+        if (a.rssi != b.rssi) return a.rssi > b.rssi;
+        return a.ssid < b.ssid;
+    });
+    if (dedup.size() > maxEntries) {
+        dedup.resize(maxEntries);
+    }
+    return dedup;
+}
+
+inline std::string buildBleScanJson(const std::vector<WifiScanEntry>& raw,
+                                    size_t maxBytes = 460,
+                                    size_t maxEntries = 10) {
+    auto sorted = deduplicateAndSortWifiScans(raw, maxEntries);
+    std::string json = "[";
+    bool first = true;
+    for (const auto& item : sorted) {
+        std::string entry = "{\"s\":\"" + escapeJsonString(item.ssid) + "\",\"r\":" + std::to_string(item.rssi) + "}";
+        size_t needed = json.size() + (first ? 0 : 1) + entry.size() + 1;
+        if (needed > maxBytes) break;
+        if (!first) json += ",";
+        json += entry;
+        first = false;
+    }
+    json += "]";
+    return json;
 }
 
 }  // namespace avianlens

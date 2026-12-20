@@ -2,6 +2,7 @@
 #include <Wire.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <ESPmDNS.h>
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <HTTPClient.h>
@@ -638,26 +639,28 @@ void runBleProvisioningMode() {
     int nNets = WiFi.scanNetworks(false, false, false, 200);
     esp_task_wdt_reset();
     logPrintf("[WIFI SCAN] Found %d visible 2.4 GHz network(s):\n", nNets);
-    String scanChips = "";
-    String seenSsids = "|";
-    int shown = 0;
-    for (int i = 0; i < nNets && shown < 10; i++) {
+    std::vector<avianlens::WifiScanEntry> rawScans;
+    for (int i = 0; i < nNets; i++) {
         String s = WiFi.SSID(i);
         if (s.length() == 0) continue;
-        String token = "|" + s + "|";
-        if (seenSsids.indexOf(token) >= 0) continue; // Deduplicate mesh APs
-        seenSsids += s + "|";
-        logPrintf("  - \"%s\" (RSSI %d dBm, ch %d)\n", s.c_str(), WiFi.RSSI(i), WiFi.channel(i));
+        rawScans.push_back({s.c_str(), (int)WiFi.RSSI(i)});
+    }
+    WiFi.scanDelete();
+
+    auto dedupScans = avianlens::deduplicateAndSortWifiScans(rawScans, 10);
+    std::string bleScanJson = avianlens::buildBleScanJson(rawScans, 460, 10);
+    String scanChips = "";
+    for (const auto& entry : dedupScans) {
+        String s(entry.ssid.c_str());
+        logPrintf("  - \"%s\" (RSSI %d dBm)\n", entry.ssid.c_str(), entry.rssi);
         String esc = s;
         esc.replace("&", "&amp;");
         esc.replace("<", "&lt;");
         esc.replace(">", "&gt;");
         esc.replace("'", "&#39;");
         esc.replace("\"", "&quot;");
-        scanChips += "<button type='button' class='chip' onclick=\"document.getElementById('ssid').value=this.dataset.ssid\" data-ssid='" + esc + "'>" + esc + " (" + String(WiFi.RSSI(i)) + " dBm)</button>";
-        shown++;
+        scanChips += "<button type='button' class='chip' onclick=\"document.getElementById('ssid').value=this.dataset.ssid\" data-ssid='" + esc + "'>" + esc + " (" + String(entry.rssi) + " dBm)</button>";
     }
-    WiFi.scanDelete();
 
     // 1. Start SoftAP Captive Portal immediately (instant iPhone Safari onboarding)
     // CRITICAL: ESP32-S3 Wi-Fi/BLE coexistence (coex_core_enable) ABORTS if WiFi.setSleep(false)
@@ -739,6 +742,12 @@ void runBleProvisioningMode() {
         NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY
     );
     pStatusChar->setValue("WAITING");
+
+    NimBLECharacteristic* pScanChar = pService->createCharacteristic(
+        BLE_CHAR_SCAN_UUID,
+        NIMBLE_PROPERTY::READ
+    );
+    pScanChar->setValue(bleScanJson);
 
     pService->start();
     NimBLEAdvertising* pAdv = NimBLEDevice::getAdvertising();
@@ -1248,8 +1257,20 @@ void runBenchCamOnlyMode() {
         logPrintln("[BENCH] ERROR: Camera init failed! Check Sense board B2B connector seating. Will retry every 5s while keeping USB commands live.");
     }
 
+    // Advertise feeder automatically on local Wi-Fi via mDNS (_avianlens._tcp) for 1-tap iOS discovery
+    String mdnsHost = cfgDeviceId.length() > 0 ? cfgDeviceId : (String("avianlens-") + getShortMacSuffix());
+    mdnsHost.toLowerCase();
+    if (MDNS.begin(mdnsHost.c_str())) {
+        MDNS.addService("avianlens", "tcp", 80);
+        MDNS.addServiceTxt("avianlens", "tcp", "device_id", cfgDeviceId.c_str());
+        MDNS.addServiceTxt("avianlens", "tcp", "api_url", cfgApiUrl.c_str());
+        MDNS.addServiceTxt("avianlens", "tcp", "fw", FW_VERSION);
+        MDNS.addServiceTxt("avianlens", "tcp", "live", "1");
+        logPrintln("[MDNS] Advertising " + mdnsHost + ".local (_avianlens._tcp:80)");
+    }
+
     logPrintln("============================================================");
-    logPrintln("[BENCH] READY! Open in browser: http://" + WiFi.localIP().toString() + "/");
+    logPrintln("[BENCH] READY! Open in browser: http://" + WiFi.localIP().toString() + "/ (or http://" + mdnsHost + ".local/)");
     logPrintln("[BENCH] Serial commands (D6/D7 UART0 & USB-C): 'u'=Upload, 'r'=Wipe Wi-Fi, PING, SNAP_USB, PROV:<json>");
     logPrintln("============================================================");
 
@@ -1269,6 +1290,22 @@ void runBenchCamOnlyMode() {
         benchServer.send(200, "text/html", html);
     });
 
+    benchServer.on("/info", HTTP_GET, []() {
+        JsonDocument info;
+        info["device_id"] = cfgDeviceId;
+        info["fw_version"] = FW_VERSION;
+        info["ip"] = WiFi.localIP().toString();
+        info["rssi"] = WiFi.RSSI();
+        info["api_url"] = cfgApiUrl;
+        info["live_feed"] = true;
+        info["snap_path"] = "/snap";
+        info["upload_path"] = "/upload";
+        String out;
+        serializeJson(info, out);
+        benchServer.sendHeader("Cache-Control", "no-store");
+        benchServer.send(200, "application/json", out);
+    });
+
     benchServer.on("/snap", HTTP_GET, []() {
         if (!gCameraInitialized && !initCamera()) {
             benchServer.send(503, "text/plain", "Camera not initialized");
@@ -1276,6 +1313,7 @@ void runBenchCamOnlyMode() {
         }
         camera_fb_t* fb = esp_camera_fb_get();
         if (!fb) { benchServer.send(500, "text/plain", "Camera capture failed"); return; }
+        benchServer.sendHeader("Cache-Control", "no-store");
         benchServer.send_P(200, "image/jpeg", (const char*)fb->buf, fb->len);
         esp_camera_fb_return(fb);
     });

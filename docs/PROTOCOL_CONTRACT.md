@@ -13,6 +13,7 @@
 | GATT Service UUID | `7a9c1000-4b2e-4f8a-9c31-1e2d3f4a5b60` |
 | Config Characteristic (Write / Write-NR) | `7a9c1001-4b2e-4f8a-9c31-1e2d3f4a5b60` |
 | Status Characteristic (Read / Notify) | `7a9c1002-4b2e-4f8a-9c31-1e2d3f4a5b60` |
+| 2.4 GHz Wi-Fi Scan Characteristic (Read) | `7a9c1003-4b2e-4f8a-9c31-1e2d3f4a5b60` — compact JSON `[{"s":"<ssid>","r":<rssi>},...]` (deduplicated, strongest-first, <= 460 B) |
 | Negotiated MTU | `256` bytes (iOS must check `maximumWriteValueLength(for: .withResponse)`) |
 | Default PoP PIN | `BIRD-2026` |
 

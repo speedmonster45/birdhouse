@@ -71,21 +71,56 @@ struct TopBarView: View {
                     }
                     #endif
 
-                    // Phone Camera Bird Photo Capture Button
-                    if flags.phoneCameraCapture {
+                    // Camera Menu: Hone In on Live Feeder Feed OR Snap with iPhone Camera (v1.6.0)
+                    Menu {
+                        let preferred = networkGuard.preferredLiveFeed
                         Button {
-                            store.isPhoneCameraOpen = true
+                            store.openLiveFeed(host: preferred?.cameraHost.isEmpty == false ? preferred?.cameraHost : nil)
                         } label: {
-                            Image(systemName: "camera.fill")
-                                .font(.system(size: 13.5, weight: .bold))
-                                .frame(width: 34, height: 34)
-                                .background(p.accent)
-                                .foregroundColor(.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            if let pref = preferred {
+                                Label(
+                                    "Hone In: \(pref.isFavorite ? "★ " : "")\(pref.displayName)",
+                                    systemImage: "video.fill"
+                                )
+                            } else {
+                                Label("Hone In on Live Feeder Feed", systemImage: "video.fill")
+                            }
                         }
-                        .accessibilityLabel("Snap Bird Photo with iPhone Camera")
-                        .tourTarget(.captureAction)
+
+                        if networkGuard.pairedFeeders.count > 1 {
+                            Section("Switch Feeder Camera") {
+                                ForEach(networkGuard.pairedFeeders) { feeder in
+                                    Button {
+                                        let host = networkGuard.localCameraHost(for: feeder)
+                                        store.openLiveFeed(host: host)
+                                    } label: {
+                                        Label(
+                                            "\(feeder.isFavorite ? "★ " : "")\(feeder.displayName)",
+                                            systemImage: feeder.isFavorite ? "star.fill" : "video"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if flags.phoneCameraCapture {
+                            Divider()
+                            Button {
+                                store.isPhoneCameraOpen = true
+                            } label: {
+                                Label("Snap Bird with iPhone Camera", systemImage: "camera.fill")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .frame(width: 34, height: 34)
+                            .background(p.accent)
+                            .foregroundColor(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
+                    .accessibilityLabel("Live Feeder Camera and iPhone Camera Options")
+                    .tourTarget(.captureAction)
 
                     // Account / Google SSO Button
                     if flags.googleSSOAuth {

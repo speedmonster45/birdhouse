@@ -47,7 +47,7 @@ AvianLens S3 is a backyard birdwatching and wildlife identification companion ap
   * Camera (Snap): Photograph birds using the iPhone camera or Photo Library for AI identification.
   * Life List Tab: View species tally, heard/seen counts, and regional bird activity schedules.
   * Account & Cloud Sync: Tap the Account button to register with Email, Continue with Apple, or Continue with Google; signed-in users can export data or permanently delete their account directly inside the Account sheet (or Legal & Privacy sheet).
-  * Optional Feeder Control: Connects strictly to private LAN/mDNS devices (`*.local` / RFC-1918) on the user's own Wi-Fi and pairs via BLE.
+  * Optional Feeder Control: Connects to the official AvianLens HTTPS cloud backend (`https://avianlens-prod.onrender.com`) or private LAN/mDNS devices (`*.local` / RFC-1918) on the user's own Wi-Fi, with strict LAN-only live bench preview (`/snap`) and BLE Wi-Fi pairing.
 - Demo Account: Reviewers may freely create and delete a fresh test account in-app, or use Sign in with Apple / Email registration at any time against our live server (https://avianlens-prod.onrender.com).
 
 4. External Services, Tools & Platforms Used:

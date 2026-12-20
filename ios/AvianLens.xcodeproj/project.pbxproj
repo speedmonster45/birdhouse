@@ -18,6 +18,7 @@
 		2DF13E2AC105A10DC00183BF /* PhoneCameraCaptureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BBBECD41E618DF9D9DFD6AC /* PhoneCameraCaptureView.swift */; };
 		37F278982955A213CBDF377B /* birds_v1_labels.csv in Resources */ = {isa = PBXBuildFile; fileRef = FD438CDCA5EF71F6348F09F8 /* birds_v1_labels.csv */; };
 		39198F40DEEE5E6396F2E151 /* cardinal.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 8799EB5E96C137AC177A12D2 /* cardinal.jpg */; };
+		3B767333AB71CC19A19B4E12 /* LiveFeederPreviewSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25AFDFE71E4D8F034A49BA52 /* LiveFeederPreviewSheet.swift */; };
 		404E1606E8D40611D12FD053 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2C5F036BE5B61F5B5F332712 /* Assets.xcassets */; };
 		4305FBA99398DB3CC6544166 /* BirdAudioRecorderService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B19A93F116BF49CE19FB94CA /* BirdAudioRecorderService.swift */; };
 		474F37C0CC68B586235A3409 /* goldfinch.jpg in Resources */ = {isa = PBXBuildFile; fileRef = CA634134D6910A55F54E8FB3 /* goldfinch.jpg */; };
@@ -45,6 +46,7 @@
 		9C059A37E2FE9AA828944437 /* WatchSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73F2B99D8308390FE930D82A /* WatchSessionManager.swift */; };
 		9C4A524E784B4F319015AC64 /* AvianLensWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 81123911B648E957397AE25F /* AvianLensWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A38D1F81AB03120744CE4F91 /* AvianLensControls.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 44A427FDB4E8FB5291898775 /* AvianLensControls.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A61A752EE41142DD2EE5118B /* HomeLiveFeedCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 227EF527A45F61F0C2042473 /* HomeLiveFeedCard.swift */; };
 		A740D8423CF6BEBC934D81D9 /* BirdScheduleEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08AD9A76F6AECEC217C20827 /* BirdScheduleEngine.swift */; };
 		AAD5C1602D098A7EE5430048 /* LocalNetworkGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97658DA190A2FD3C6403308A /* LocalNetworkGuard.swift */; };
 		AEFB39B92B71515D5A68BC66 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 58884F7005795303A56CB911 /* PrivacyInfo.xcprivacy */; };
@@ -144,8 +146,10 @@
 		1177BD05F449AD1E77B44304 /* BirdCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BirdCatalog.swift; sourceTree = "<group>"; };
 		12FD9AE7CBB2DC69ADF04781 /* AvianLensWatchWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvianLensWatchWidgets.swift; sourceTree = "<group>"; };
 		210913B95984A9170C5AA49B /* Feeder3DShowcaseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Feeder3DShowcaseView.swift; sourceTree = "<group>"; };
+		227EF527A45F61F0C2042473 /* HomeLiveFeedCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeLiveFeedCard.swift; sourceTree = "<group>"; };
 		239705D317212453C3628BB0 /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
 		24F197D7ACD678B4A1FEA820 /* OpenAudioScannerIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAudioScannerIntent.swift; sourceTree = "<group>"; };
+		25AFDFE71E4D8F034A49BA52 /* LiveFeederPreviewSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveFeederPreviewSheet.swift; sourceTree = "<group>"; };
 		2C5F036BE5B61F5B5F332712 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		2D4828AF097DA893CB39D7AA /* BirdSongCatcherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BirdSongCatcherView.swift; sourceTree = "<group>"; };
 		2F4A62210C7C8C64E5CCF200 /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
@@ -312,8 +316,10 @@
 				210913B95984A9170C5AA49B /* Feeder3DShowcaseView.swift */,
 				C12C4ACD6FD9546BEF4077C3 /* FeederSettingsView.swift */,
 				9F1BAAFCCF9D390A87601E6A /* FeedView.swift */,
+				227EF527A45F61F0C2042473 /* HomeLiveFeedCard.swift */,
 				48431D10940BE7A0537E10B1 /* LegalPrivacySheet.swift */,
 				B1A2CB5CC42E9EDCFCA4D0A1 /* LifeListView.swift */,
+				25AFDFE71E4D8F034A49BA52 /* LiveFeederPreviewSheet.swift */,
 				0BBBECD41E618DF9D9DFD6AC /* PhoneCameraCaptureView.swift */,
 				2F4A62210C7C8C64E5CCF200 /* RootTabView.swift */,
 				6EC3C12B4C3FBDB81B414E56 /* SightingDetailSheet.swift */,
@@ -605,9 +611,11 @@
 				DC842BA22FB720A9AD2965A7 /* FeedView.swift in Sources */,
 				75E911ABDFA7732E0C8B9665 /* Feeder3DShowcaseView.swift in Sources */,
 				4B689DC35AA06157AA71111E /* FeederSettingsView.swift in Sources */,
+				A61A752EE41142DD2EE5118B /* HomeLiveFeedCard.swift in Sources */,
 				FC7EE8806C8DF87BF5A40FAF /* KeychainHelper.swift in Sources */,
 				D497897A2696523801A8A954 /* LegalPrivacySheet.swift in Sources */,
 				78CBFE8EFFC2E5BBAEACF068 /* LifeListView.swift in Sources */,
+				3B767333AB71CC19A19B4E12 /* LiveFeederPreviewSheet.swift in Sources */,
 				AAD5C1602D098A7EE5430048 /* LocalNetworkGuard.swift in Sources */,
 				8E744876E22CDF3162BA6C89 /* Models.swift in Sources */,
 				B54B3060ECF49AF33F60E2A7 /* OpenAudioScannerIntent.swift in Sources */,
@@ -702,7 +710,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 5ZHTR8ZY48;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -716,7 +724,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.5.3;
+				MARKETING_VERSION = 1.6.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -817,7 +825,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 5ZHTR8ZY48;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -837,7 +845,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.5.3;
+				MARKETING_VERSION = 1.6.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

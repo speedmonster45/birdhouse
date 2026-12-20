@@ -10,15 +10,66 @@ struct BLEConfigPayload {
     let deviceId: String
 }
 
+struct ScannedWiFiNetwork: Codable, Identifiable, Equatable {
+    var id: String { ssid }
+    let ssid: String
+    let rssi: Int
+
+    enum CodingKeys: String, CodingKey {
+        case ssid = "s"
+        case rssi = "r"
+    }
+}
+
 /// Native iOS CoreBluetooth provisioning matching firmware/include/config.h
 @MainActor
 final class BLEProvisioningManager: NSObject, ObservableObject {
     nonisolated static let serviceUUID = CBUUID(string: "7a9c1000-4b2e-4f8a-9c31-1e2d3f4a5b60")
     nonisolated static let configCharUUID = CBUUID(string: "7a9c1001-4b2e-4f8a-9c31-1e2d3f4a5b60")
     nonisolated static let statusCharUUID = CBUUID(string: "7a9c1002-4b2e-4f8a-9c31-1e2d3f4a5b60")
+    nonisolated static let scanCharUUID = CBUUID(string: "7a9c1003-4b2e-4f8a-9c31-1e2d3f4a5b60")
     nonisolated static let devicePrefix = "AvianLens-"
 
+    /// Derives canonical feeder device ID from BLE advertised name (`"AvianLens-4480"` -> `"feeder-4480"`).
+    nonisolated static func deriveDeviceId(fromBLEName name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix(devicePrefix) {
+            let suffix = String(trimmed.dropFirst(devicePrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !suffix.isEmpty {
+                return "feeder-\(suffix)"
+            }
+        }
+        return trimmed.isEmpty ? "feeder-01" : trimmed.lowercased()
+    }
+
+    /// Parses compact firmware BLE scan JSON (`[{"s":"505WiFi","r":-57},...]`),
+    /// deduplicating by SSID (keeping strongest RSSI) and sorting strongest-first.
+    nonisolated static func parseScannedWiFiNetworks(from data: Data) -> [ScannedWiFiNetwork] {
+        guard let raw = try? JSONDecoder().decode([ScannedWiFiNetwork].self, from: data) else {
+            return []
+        }
+        var bestBySSID: [String: ScannedWiFiNetwork] = [:]
+        for item in raw {
+            let clean = item.ssid.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { continue }
+            if let existing = bestBySSID[clean] {
+                if item.rssi > existing.rssi {
+                    bestBySSID[clean] = ScannedWiFiNetwork(ssid: clean, rssi: item.rssi)
+                }
+            } else {
+                bestBySSID[clean] = ScannedWiFiNetwork(ssid: clean, rssi: item.rssi)
+            }
+        }
+        return bestBySSID.values.sorted { lhs, rhs in
+            if lhs.rssi != rhs.rssi { return lhs.rssi > rhs.rssi }
+            return lhs.ssid < rhs.ssid
+        }
+    }
+
     @Published var isBusy = false
+    @Published var isScanningNetworks = false
+    @Published var scannedNetworks: [ScannedWiFiNetwork] = []
+    @Published var nearbyUnpairedFeederName: String?
     @Published var bluetoothStateLabel = "Initializing Bluetooth..."
     @Published var logLines: [String] = [
         "Hold a magnet against the feeder's rear service door for 3 seconds to wake BLE + SoftAP setup."
@@ -31,7 +82,10 @@ final class BLEProvisioningManager: NSObject, ObservableObject {
     private var targetPeripheral: CBPeripheral?
     private var configChar: CBCharacteristic?
     private var statusChar: CBCharacteristic?
+    private var scanChar: CBCharacteristic?
     private var pendingPayload: BLEConfigPayload?
+    private var isScanOnlySession = false
+    private var passiveDiscoveryEnabled = false
     private var hasWrittenPayload = false
     private var onProvisionSuccess: ((BLEConfigPayload, String) -> Void)?
 
@@ -47,10 +101,45 @@ final class BLEProvisioningManager: NSObject, ObservableObject {
         }
     }
 
+    func startPassiveDiscovery() {
+        passiveDiscoveryEnabled = true
+        guard central.state == .poweredOn, !isBusy, targetPeripheral == nil else { return }
+        if !logLines.contains(where: { $0.contains("Listening for nearby") }) {
+            appendLog("Listening for nearby \(Self.devicePrefix)* feeders over Bluetooth LE...")
+        }
+        central.scanForPeripherals(withServices: [Self.serviceUUID], options: [
+            CBCentralManagerScanOptionAllowDuplicatesKey: false
+        ])
+    }
+
+    func scanFeederWiFiNetworks() {
+        guard central.state == .poweredOn else {
+            appendLog("Bluetooth is not powered on (\(bluetoothStateLabel)). Enable Bluetooth in iOS Settings.")
+            return
+        }
+        stop()
+        self.isScanOnlySession = true
+        self.isScanningNetworks = true
+        self.isBusy = true
+        self.scannedNetworks = []
+        appendLog("Connecting to nearby \(Self.devicePrefix)* feeder to read visible 2.4 GHz networks...")
+        central.scanForPeripherals(withServices: [Self.serviceUUID], options: [
+            CBCentralManagerScanOptionAllowDuplicatesKey: false
+        ])
+
+        Task {
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            if self.isScanningNetworks {
+                self.stop()
+                self.appendLog("Scan timed out. Wake the feeder into setup mode or type your 2.4 GHz SSID manually.")
+            }
+        }
+    }
+
     func startProvisioning(payload: BLEConfigPayload, onSuccess: @escaping (BLEConfigPayload, String) -> Void) {
-        // Strictly validate local hub URL before writing to the ESP32-S3!
+        // Validate authorized hub URL (private LAN OR official AvianLens HTTPS Cloud) before writing to ESP32-S3!
         do {
-            _ = try LocalNetworkGuard.validateLocalHubURL(payload.apiUrl)
+            _ = try LocalNetworkGuard.validateFeederHubURL(payload.apiUrl)
         } catch {
             appendLog("BLOCKED: \(error.localizedDescription)")
             return
@@ -61,10 +150,14 @@ final class BLEProvisioningManager: NSObject, ObservableObject {
             return
         }
 
+        stop()
+        self.isScanOnlySession = false
+        self.isScanningNetworks = false
         self.pendingPayload = payload
         self.onProvisionSuccess = onSuccess
         self.configChar = nil
         self.statusChar = nil
+        self.scanChar = nil
         self.hasWrittenPayload = false
         self.didSucceed = false
         self.connectedFeederIP = nil
@@ -77,7 +170,7 @@ final class BLEProvisioningManager: NSObject, ObservableObject {
         // 25s scan timeout
         Task {
             try? await Task.sleep(nanoseconds: 25_000_000_000)
-            if self.isBusy && self.targetPeripheral == nil {
+            if self.isBusy && !self.isScanOnlySession && self.targetPeripheral == nil {
                 self.stop()
                 self.appendLog("No feeder found nearby. Hold magnet for 3s or use SoftAP fallback (AvianLens-Setup-XXXX).")
             }
@@ -92,6 +185,10 @@ final class BLEProvisioningManager: NSObject, ObservableObject {
         targetPeripheral = nil
         configChar = nil
         statusChar = nil
+        scanChar = nil
+        isScanOnlySession = false
+        passiveDiscoveryEnabled = false
+        isScanningNetworks = false
         hasWrittenPayload = false
         isBusy = false
     }
@@ -140,6 +237,9 @@ extension BLEProvisioningManager: CBCentralManagerDelegate {
         }
         Task { @MainActor in
             self.bluetoothStateLabel = label
+            if central.state == .poweredOn && self.passiveDiscoveryEnabled && !self.isBusy && self.targetPeripheral == nil {
+                self.startPassiveDiscovery()
+            }
         }
     }
 
@@ -157,8 +257,17 @@ extension BLEProvisioningManager: CBCentralManagerDelegate {
             self.central.stopScan()
             self.targetPeripheral = peripheral
             self.discoveredName = name.isEmpty ? "AvianLens Feeder" : name
+            self.nearbyUnpairedFeederName = self.discoveredName
             peripheral.delegate = self
-            self.appendLog("Found \(self.discoveredName!) (RSSI \(RSSI) dBm). Connecting...")
+            if !self.isBusy {
+                // Auto-detected in passive mode: read visible 2.4 GHz Wi-Fi list once for autofill
+                self.isScanOnlySession = true
+                self.isScanningNetworks = true
+                self.isBusy = true
+                self.appendLog("Auto-detected \(self.discoveredName!) (RSSI \(RSSI) dBm)! Loading 2.4 GHz Wi-Fi autofill...")
+            } else {
+                self.appendLog("Found \(self.discoveredName!) (RSSI \(RSSI) dBm). Connecting...")
+            }
             self.central.connect(peripheral, options: nil)
         }
     }
@@ -200,7 +309,7 @@ extension BLEProvisioningManager: CBPeripheralDelegate {
                 self.stop()
                 return
             }
-            peripheral.discoverCharacteristics([Self.configCharUUID, Self.statusCharUUID], for: service)
+            peripheral.discoverCharacteristics([Self.configCharUUID, Self.statusCharUUID, Self.scanCharUUID], for: service)
         }
     }
 
@@ -213,13 +322,29 @@ extension BLEProvisioningManager: CBPeripheralDelegate {
             }
             var discoveredStatus: CBCharacteristic?
             var discoveredConfig: CBCharacteristic?
+            var discoveredScan: CBCharacteristic?
             for ch in service.characteristics ?? [] {
                 if ch.uuid == Self.statusCharUUID {
                     discoveredStatus = ch
                 } else if ch.uuid == Self.configCharUUID {
                     discoveredConfig = ch
+                } else if ch.uuid == Self.scanCharUUID {
+                    discoveredScan = ch
                 }
             }
+            self.scanChar = discoveredScan
+
+            if self.isScanOnlySession {
+                if let scanCh = discoveredScan {
+                    self.appendLog("Reading visible 2.4 GHz Wi-Fi networks from feeder...")
+                    peripheral.readValue(for: scanCh)
+                } else {
+                    self.appendLog("Feeder firmware does not expose BLE Wi-Fi scan list yet; enter SSID manually or use SoftAP.")
+                    self.stop()
+                }
+                return
+            }
+
             guard let statusCh = discoveredStatus, let configCh = discoveredConfig else {
                 self.appendLog("ERROR: Required AvianLens GATT characteristics (config/status) were not found.")
                 self.stop()
@@ -227,6 +352,9 @@ extension BLEProvisioningManager: CBPeripheralDelegate {
             }
             self.statusChar = statusCh
             self.configChar = configCh
+            if let scanCh = discoveredScan {
+                peripheral.readValue(for: scanCh)
+            }
             self.appendLog("Subscribing to feeder status notifications before sending config...")
             // Per PROTOCOL_CONTRACT §1: wait for didUpdateNotificationStateFor before writing config JSON.
             peripheral.setNotifyValue(true, for: statusCh)
@@ -273,6 +401,23 @@ extension BLEProvisioningManager: CBPeripheralDelegate {
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        if characteristic.uuid == Self.scanCharUUID {
+            let value = characteristic.value
+            Task { @MainActor in
+                if let error {
+                    self.appendLog("Wi-Fi scan read error: \(error.localizedDescription)")
+                } else if let data = value {
+                    let parsed = Self.parseScannedWiFiNetworks(from: data)
+                    self.scannedNetworks = parsed
+                    self.appendLog("Loaded \(parsed.count) visible 2.4 GHz network(s) from feeder.")
+                }
+                if self.isScanOnlySession {
+                    self.stop()
+                }
+            }
+            return
+        }
+
         guard characteristic.uuid == Self.statusCharUUID else { return }
         if let error {
             Task { @MainActor in

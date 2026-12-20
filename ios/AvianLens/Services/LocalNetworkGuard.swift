@@ -26,11 +26,21 @@ enum LocalNetworkError: LocalizedError {
 final class LocalNetworkGuard: ObservableObject {
     private static let pairedKey = "avianlens_paired_feeders_v1"
     private static let activeIdKey = "avianlens_active_feeder_id_v1"
+    private static let benchCameraIPKey = "avianlens_bench_camera_ip_v1"
+
+    /// Official AvianLens HTTPS cloud hosts allowed for paired feeder telemetry & sightings
+    /// (in addition to private RFC-1918 / `.local` home hubs). Arbitrary third-party public URLs remain blocked.
+    nonisolated static let officialCloudHosts: Set<String> = [
+        "avianlens-prod.onrender.com",
+        "avianlens-dev.onrender.com"
+    ]
+    nonisolated static let defaultCloudHubURL = "https://avianlens-prod.onrender.com"
 
     @Published private(set) var isOnWiFi: Bool = false
     @Published private(set) var isConnected: Bool = false
     @Published private(set) var connectionSummary: String = "Checking network..."
     @Published private(set) var discoveredHubs: [DiscoveredLocalHub] = []
+    @Published private(set) var discoveredFeeders: [DiscoveredFeederOnLAN] = []
     @Published private(set) var isScanningLAN: Bool = false
 
     @Published var pairedFeeders: [PairedFeeder] = [] {
@@ -38,6 +48,9 @@ final class LocalNetworkGuard: ObservableObject {
     }
     @Published var activeFeederId: String = "" {
         didSet { UserDefaults.standard.set(activeFeederId, forKey: Self.activeIdKey) }
+    }
+    @Published var lastBenchCameraIP: String = "" {
+        didSet { UserDefaults.standard.set(lastBenchCameraIP, forKey: Self.benchCameraIPKey) }
     }
 
     var activeFeeder: PairedFeeder? {
@@ -55,6 +68,96 @@ final class LocalNetworkGuard: ObservableObject {
     var activeApiKey: String {
         guard let f = activeFeeder else { return "" }
         return KeychainHelper.read(for: f.id) ?? ""
+    }
+
+    /// Preferred live camera feed for Home Screen & camera hone-in (v1.6.0):
+    /// 1) First favorited paired feeder, 2) otherwise first paired feeder, 3) otherwise first LAN-discovered feeder.
+    var preferredLiveFeed: PreferredLiveCameraFeed? {
+        Self.resolvePreferredLiveFeed(
+            paired: pairedFeeders,
+            discovered: discoveredFeeders,
+            fallbackCameraIP: lastBenchCameraIP
+        )
+    }
+
+    /// Pure deterministic camera feed selection helper (v1.6.0).
+    nonisolated static func resolvePreferredLiveFeed(
+        paired: [PairedFeeder],
+        discovered: [DiscoveredFeederOnLAN],
+        fallbackCameraIP: String
+    ) -> PreferredLiveCameraFeed? {
+        let cleanFallback = fallbackCameraIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validFallback = isLocalNetworkHost(cleanFallback) ? cleanFallback : ""
+
+        if let chosen = paired.first(where: { $0.isFavorite }) ?? paired.first {
+            let discoveredHost = discovered.first(where: {
+                $0.deviceId.caseInsensitiveCompare(chosen.deviceId) == .orderedSame
+            })?.host
+            let savedLocal = (chosen.lastVerifiedLocalIP ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let validSaved = isLocalNetworkHost(savedLocal) ? savedLocal : ""
+            let singleDiscovered = discovered.count == 1 ? discovered[0].host : ""
+
+            let resolvedHost: String
+            if let d = discoveredHost, isLocalNetworkHost(d) {
+                resolvedHost = d
+            } else if !validSaved.isEmpty {
+                resolvedHost = validSaved
+            } else if !singleDiscovered.isEmpty && isLocalNetworkHost(singleDiscovered) {
+                resolvedHost = singleDiscovered
+            } else if paired.count == 1 && !validFallback.isEmpty {
+                resolvedHost = validFallback
+            } else {
+                resolvedHost = ""
+            }
+
+            return PreferredLiveCameraFeed(
+                deviceId: chosen.deviceId,
+                displayName: chosen.displayName,
+                cameraHost: resolvedHost,
+                isFavorite: chosen.isFavorite,
+                pairedFeederId: chosen.id,
+                isDiscoveredOnly: false
+            )
+        }
+
+        if let firstDiscovered = discovered.first, isLocalNetworkHost(firstDiscovered.host) {
+            return PreferredLiveCameraFeed(
+                deviceId: firstDiscovered.deviceId,
+                displayName: firstDiscovered.name,
+                cameraHost: firstDiscovered.host,
+                isFavorite: false,
+                pairedFeederId: nil,
+                isDiscoveredOnly: true
+            )
+        }
+
+        if !validFallback.isEmpty {
+            return PreferredLiveCameraFeed(
+                deviceId: "feeder-local",
+                displayName: "Local Feeder",
+                cameraHost: validFallback,
+                isFavorite: false,
+                pairedFeederId: nil,
+                isDiscoveredOnly: true
+            )
+        }
+
+        return nil
+    }
+
+    func localCameraHost(for feeder: PairedFeeder) -> String? {
+        if let d = discoveredFeeders.first(where: {
+            $0.deviceId.caseInsensitiveCompare(feeder.deviceId) == .orderedSame
+        }), Self.isLocalNetworkHost(d.host) {
+            return d.host
+        }
+        if let saved = feeder.lastVerifiedLocalIP, Self.isLocalNetworkHost(saved) {
+            return saved
+        }
+        if pairedFeeders.count == 1 && Self.isLocalNetworkHost(lastBenchCameraIP) {
+            return lastBenchCameraIP
+        }
+        return nil
     }
 
     private let pathMonitor = NWPathMonitor()
@@ -127,13 +230,60 @@ final class LocalNetworkGuard: ObservableObject {
         return url
     }
 
+    /// Returns true ONLY for HTTPS URLs pointing to an official AvianLens cloud backend host.
+    nonisolated static func isOfficialAvianLensCloudURL(_ rawURL: String) -> Bool {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+        guard let url = URL(string: normalized),
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased() else {
+            return false
+        }
+        return officialCloudHosts.contains(host)
+    }
+
+    /// Validates a feeder backend URL: allows private local-network hubs OR official HTTPS AvianLens Cloud.
+    /// Rejects all arbitrary public/third-party hosts and non-HTTPS cloud URLs.
+    nonisolated static func validateFeederHubURL(_ rawURL: String) throws -> URL {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+        guard let url = URL(string: normalized),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host else {
+            throw LocalNetworkError.invalidURL
+        }
+        if isLocalNetworkHost(host) {
+            return url
+        }
+        if scheme == "https" && officialCloudHosts.contains(host.lowercased()) {
+            return url
+        }
+        throw LocalNetworkError.nonLocalHostBlocked(host)
+    }
+
+    /// Strictly validates a direct ESP32-S3 live camera preview IP/URL (private local Wi-Fi ONLY, never public/cloud).
+    /// Accepts either a bare LAN IP (e.g. "192.168.86.153") or full local URL (e.g. "http://192.168.86.153").
+    nonisolated static func validateLiveCameraPreviewURL(_ rawInput: String) throws -> URL {
+        let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw LocalNetworkError.invalidURL }
+        let withScheme: String
+        if trimmed.contains("://") {
+            withScheme = trimmed
+        } else {
+            withScheme = "http://\(trimmed)"
+        }
+        return try validateLocalHubURL(withScheme)
+    }
+
     /// Gatekeeper invoked before ANY remote feeder command (snapshot, settings update, USB snap).
     func authorizeRemoteControl(for deviceId: String, hubURL: String) throws -> (url: URL, apiKey: String) {
-        let validURL = try Self.validateLocalHubURL(hubURL)
+        let validURL = try Self.validateFeederHubURL(hubURL)
+        let isOfficialCloud = Self.isOfficialAvianLensCloudURL(validURL.absoluteString)
 
-        // Allow simulator loopback or Wi-Fi LAN only
+        // Local hubs require Wi-Fi (or simulator loopback); official HTTPS cloud works on Wi-Fi or cellular
         let isLoopback = validURL.host == "localhost" || validURL.host == "127.0.0.1"
-        if !isOnWiFi && !isLoopback {
+        if !isOfficialCloud && !isOnWiFi && !isLoopback {
             throw LocalNetworkError.notOnWiFi
         }
 
@@ -151,7 +301,10 @@ final class LocalNetworkGuard: ObservableObject {
 
     var canRemoteControlActiveFeeder: Bool {
         guard let feeder = activeFeeder else { return false }
-        guard let url = try? Self.validateLocalHubURL(feeder.hubURL) else { return false }
+        guard let url = try? Self.validateFeederHubURL(feeder.hubURL) else { return false }
+        if Self.isOfficialAvianLensCloudURL(url.absoluteString) {
+            return isConnected
+        }
         let isLoopback = url.host == "localhost" || url.host == "127.0.0.1"
         return isOnWiFi || isLoopback
     }
@@ -165,28 +318,54 @@ final class LocalNetworkGuard: ObservableObject {
         apiKey: String,
         networkLabel: String = "Home Wi-Fi"
     ) throws {
-        let validURL = try Self.validateLocalHubURL(hubURL)
+        let validURL = try Self.validateFeederHubURL(hubURL)
         let cleanDevId = deviceId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanDevId.isEmpty else { throw LocalNetworkError.invalidURL }
         let cleanName = displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? cleanDevId
             : displayName.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let existingFavorite = pairedFeeders.first(where: {
+            $0.deviceId.caseInsensitiveCompare(cleanDevId) == .orderedSame &&
+            $0.hubURL.caseInsensitiveCompare(validURL.absoluteString) == .orderedSame
+        })?.isFavorite ?? false
+
+        let effectiveLabel = Self.isOfficialAvianLensCloudURL(validURL.absoluteString)
+            ? "AvianLens Cloud (HTTPS)"
+            : networkLabel
         let entry = PairedFeeder(
             deviceId: cleanDevId,
             displayName: cleanName,
             hubURL: validURL.absoluteString,
             pairedAt: Date(),
-            lastVerifiedLocalIP: validURL.host,
-            networkLabel: networkLabel
+            lastVerifiedLocalIP: Self.isLocalNetworkHost(validURL.host ?? "") ? validURL.host : nil,
+            networkLabel: effectiveLabel,
+            isFavorite: existingFavorite
         )
         KeychainHelper.save(apiKey.trimmingCharacters(in: .whitespacesAndNewlines), for: entry.id)
 
         if let idx = pairedFeeders.firstIndex(where: { $0.id == entry.id }) {
-            pairedFeeders[idx] = entry
+            var merged = entry
+            if merged.lastVerifiedLocalIP == nil {
+                merged.lastVerifiedLocalIP = pairedFeeders[idx].lastVerifiedLocalIP
+            }
+            pairedFeeders[idx] = merged
         } else {
             pairedFeeders.append(entry)
         }
         activeFeederId = entry.id
+    }
+
+    func toggleFavoriteFeeder(_ feeder: PairedFeeder) {
+        guard let idx = pairedFeeders.firstIndex(where: { $0.id == feeder.id }) else { return }
+        pairedFeeders[idx].isFavorite.toggle()
+    }
+
+    func toggleFavoriteFeeder(deviceId: String) {
+        guard let idx = pairedFeeders.firstIndex(where: {
+            $0.deviceId.caseInsensitiveCompare(deviceId) == .orderedSame
+        }) else { return }
+        pairedFeeders[idx].isFavorite.toggle()
     }
 
     func removePairedFeeder(_ feeder: PairedFeeder) {
@@ -216,6 +395,7 @@ final class LocalNetworkGuard: ObservableObject {
         } else {
             self.activeFeederId = pairedFeeders.first?.id ?? ""
         }
+        self.lastBenchCameraIP = UserDefaults.standard.string(forKey: Self.benchCameraIPKey) ?? ""
     }
 
     private func persistPairedFeeders() {
@@ -266,6 +446,25 @@ final class LocalNetworkGuard: ObservableObject {
         isScanningLAN = false
     }
 
+    func connectDiscoveredFeeder(_ feeder: DiscoveredFeederOnLAN, apiKey: String = "") throws {
+        lastBenchCameraIP = feeder.host
+        let targetHub = (try? Self.validateFeederHubURL(feeder.apiUrl))?.absoluteString ?? Self.defaultCloudHubURL
+        let existingKey = pairedFeeders.first(where: {
+            $0.deviceId.caseInsensitiveCompare(feeder.deviceId) == .orderedSame
+        }).flatMap { KeychainHelper.read(for: $0.id) } ?? ""
+        let finalKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? existingKey : apiKey
+        try pairFeeder(
+            deviceId: feeder.deviceId,
+            displayName: "AvianLens \(feeder.deviceId)",
+            hubURL: targetHub,
+            apiKey: finalKey,
+            networkLabel: "Home Wi-Fi (\(feeder.host))"
+        )
+        if let idx = pairedFeeders.firstIndex(where: { $0.deviceId.caseInsensitiveCompare(feeder.deviceId) == .orderedSame }) {
+            pairedFeeders[idx].lastVerifiedLocalIP = feeder.host
+        }
+    }
+
     func startLocalDiscovery() {
         stopLocalDiscovery()
         isScanningLAN = true
@@ -273,7 +472,7 @@ final class LocalNetworkGuard: ObservableObject {
             DiscoveredLocalHub(id: "mdns-default", name: "AvianLens Home Hub (mDNS)", host: "avianlens.local", port: 8000)
         ]
 
-        // Browse both dedicated `_avianlens._tcp` and generic `_http._tcp` Bonjour services.
+        // Browse both dedicated `_avianlens._tcp` (ESP32 feeders + hubs) and generic `_http._tcp`.
         let serviceTypes: [(type: String, filterByName: Bool)] = [
             ("_avianlens._tcp", false),
             ("_http._tcp", true)
@@ -294,8 +493,7 @@ final class LocalNetworkGuard: ObservableObject {
                         }
                     }
 
-                    // Prefer explicit TXT host/port metadata when advertised; otherwise resolve
-                    // the real IPv4 host and port over Network.framework rather than guessing.
+                    let txtDict = Self.extractTXTDictionary(from: result.metadata)
                     if let txtHub = Self.hubFromTXTRecord(name: name, type: type, metadata: result.metadata) {
                         Task { @MainActor in
                             self.upsertDiscoveredHub(txtHub)
@@ -303,7 +501,13 @@ final class LocalNetworkGuard: ObservableObject {
                     } else {
                         let resolverKey = "\(type)|\(name)"
                         Task { @MainActor in
-                            self.resolveBonjourService(key: resolverKey, name: name, type: type, endpoint: result.endpoint)
+                            self.resolveBonjourService(
+                                key: resolverKey,
+                                name: name,
+                                type: type,
+                                endpoint: result.endpoint,
+                                txtDict: txtDict
+                            )
                         }
                     }
                 }
@@ -320,7 +524,7 @@ final class LocalNetworkGuard: ObservableObject {
         }
 
         discoveryStopTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
             guard !Task.isCancelled else { return }
             self?.stopLocalDiscovery()
         }
@@ -335,7 +539,25 @@ final class LocalNetworkGuard: ObservableObject {
         }
     }
 
-    private func resolveBonjourService(key: String, name: String, type: String, endpoint: NWEndpoint) {
+    private func upsertDiscoveredFeeder(_ feeder: DiscoveredFeederOnLAN) {
+        guard Self.isLocalNetworkHost(feeder.host) else { return }
+        if lastBenchCameraIP.isEmpty {
+            lastBenchCameraIP = feeder.host
+        }
+        if let idx = discoveredFeeders.firstIndex(where: { $0.deviceId.caseInsensitiveCompare(feeder.deviceId) == .orderedSame || $0.host == feeder.host }) {
+            discoveredFeeders[idx] = feeder
+        } else {
+            discoveredFeeders.append(feeder)
+        }
+    }
+
+    private func resolveBonjourService(
+        key: String,
+        name: String,
+        type: String,
+        endpoint: NWEndpoint,
+        txtDict: [String: String]
+    ) {
         guard activeResolvers[key] == nil else { return }
 
         let tcpParams = NWParameters.tcp
@@ -352,6 +574,13 @@ final class LocalNetworkGuard: ObservableObject {
             case .ready:
                 if let remote = connection.currentPath?.remoteEndpoint,
                    let resolved = Self.extractHostPort(from: remote) {
+                    let isAvianService = type.hasPrefix("_avianlens.")
+                    let parsedFeeder = Self.parseFeederTXTDictionary(
+                        txtDict,
+                        name: name,
+                        host: resolved.host,
+                        port: resolved.port
+                    )
                     let hub = DiscoveredLocalHub(
                         id: "bonjour-\(type)-\(name)",
                         name: name,
@@ -359,7 +588,14 @@ final class LocalNetworkGuard: ObservableObject {
                         port: resolved.port
                     )
                     Task { @MainActor in
-                        self?.upsertDiscoveredHub(hub)
+                        if let feeder = parsedFeeder {
+                            self?.upsertDiscoveredFeeder(feeder)
+                        } else if isAvianService {
+                            // Fallback: probe /info on discovered _avianlens._tcp feeder
+                            self?.probeFeederInfo(name: name, host: resolved.host, port: resolved.port)
+                        } else {
+                            self?.upsertDiscoveredHub(hub)
+                        }
                         self?.finishResolver(key: key)
                     }
                 } else {
@@ -384,10 +620,90 @@ final class LocalNetworkGuard: ObservableObject {
         }
     }
 
+    private func probeFeederInfo(name: String, host: String, port: Int) {
+        let baseStr = port == 80 ? "http://\(host)" : "http://\(host):\(port)"
+        guard let url = try? Self.validateLiveCameraPreviewURL(baseStr) else { return }
+        Task {
+            let api = AvianLensAPI()
+            if let info = try? await api.fetchLocalFeederInfo(cameraURL: url) {
+                let feeder = DiscoveredFeederOnLAN(
+                    id: "lan-\(info.deviceId)-\(host)",
+                    name: name,
+                    host: host,
+                    port: port,
+                    deviceId: info.deviceId,
+                    apiUrl: info.apiUrl,
+                    fwVersion: info.fwVersion,
+                    supportsLiveFeed: info.liveFeed
+                )
+                self.upsertDiscoveredFeeder(feeder)
+            } else {
+                let fallback = DiscoveredFeederOnLAN(
+                    id: "lan-\(name)-\(host)",
+                    name: name,
+                    host: host,
+                    port: port,
+                    deviceId: name,
+                    apiUrl: Self.defaultCloudHubURL,
+                    fwVersion: "1.0.0",
+                    supportsLiveFeed: port == 80
+                )
+                self.upsertDiscoveredFeeder(fallback)
+            }
+        }
+    }
+
     private func finishResolver(key: String) {
         if let conn = activeResolvers.removeValue(forKey: key) {
             conn.cancel()
         }
+    }
+
+    nonisolated private static func extractTXTDictionary(from metadata: NWBrowser.Result.Metadata) -> [String: String] {
+        guard case let .bonjour(txt) = metadata else { return [:] }
+        var dict: [String: String] = [:]
+        for key in ["device_id", "api_url", "fw", "live", "host", "port"] {
+            if case let .string(val)? = txt.getEntry(for: key) {
+                dict[key] = val
+            }
+        }
+        return dict
+    }
+
+    /// Parses `_avianlens._tcp` Bonjour TXT metadata into a structured LAN feeder record.
+    /// Pure helper for deterministic unit testing.
+    nonisolated static func parseFeederTXTDictionary(
+        _ txt: [String: String],
+        name: String,
+        host: String,
+        port: Int
+    ) -> DiscoveredFeederOnLAN? {
+        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isLocalNetworkHost(cleanHost), (1...65535).contains(port) else { return nil }
+        guard let rawDevId = txt["device_id"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawDevId.isEmpty else {
+            return nil
+        }
+        let rawApi = (txt["api_url"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeApi: String
+        if let valid = try? validateFeederHubURL(rawApi) {
+            safeApi = valid.absoluteString
+        } else {
+            safeApi = defaultCloudHubURL
+        }
+        let fw = (txt["fw"] ?? "1.0.0").trimmingCharacters(in: .whitespacesAndNewlines)
+        let liveRaw = (txt["live"] ?? "0").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let supportsLive = liveRaw == "1" || liveRaw == "true"
+        return DiscoveredFeederOnLAN(
+            id: "lan-\(rawDevId)-\(cleanHost)",
+            name: name.isEmpty ? rawDevId : name,
+            host: cleanHost,
+            port: port,
+            deviceId: rawDevId,
+            apiUrl: safeApi,
+            fwVersion: fw.isEmpty ? "1.0.0" : fw,
+            supportsLiveFeed: supportsLive
+        )
     }
 
     nonisolated private static func hubFromTXTRecord(

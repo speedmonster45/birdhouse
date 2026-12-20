@@ -93,6 +93,30 @@ int main() {
     assert(!constantTimeHexEquals(h1, h3));
     assert(!constantTimeHexEquals("short", h1));
 
+    // 9. BLE 2.4 GHz Wi-Fi scan deduplication, sorting, JSON escaping & byte-budget truncation
+    {
+        std::vector<WifiScanEntry> raw = {
+            {"", -40},
+            {"505WiFi", -68},
+            {"Neighbor", -52},
+            {"505WiFi", -47},  // stronger mesh node should win
+            {"Bob\"s\\Net", -60},
+        };
+        auto dedup = deduplicateAndSortWifiScans(raw, 10);
+        assert(dedup.size() == 3);
+        assert(dedup[0].ssid == "505WiFi" && dedup[0].rssi == -47);
+        assert(dedup[1].ssid == "Neighbor" && dedup[1].rssi == -52);
+        assert(dedup[2].ssid == "Bob\"s\\Net" && dedup[2].rssi == -60);
+
+        std::string json = buildBleScanJson(raw, 460, 10);
+        assert(json == "[{\"s\":\"505WiFi\",\"r\":-47},{\"s\":\"Neighbor\",\"r\":-52},{\"s\":\"Bob\\\"s\\\\Net\",\"r\":-60}]");
+
+        // Tight byte budget cleanly truncates without breaking JSON brackets
+        std::string tiny = buildBleScanJson(raw, 35, 10);
+        assert(tiny == "[{\"s\":\"505WiFi\",\"r\":-47}]");
+        assert(buildBleScanJson({}, 460, 10) == "[]");
+    }
+
     std::cout << "ALL FIRMWARE LOGIC UNIT TESTS PASSED!" << std::endl;
     return 0;
 }

@@ -76,7 +76,48 @@ final class AvianLensAPI {
     }
 
     private func localBaseURL(_ hubURL: String) throws -> URL {
-        try LocalNetworkGuard.validateLocalHubURL(hubURL)
+        try LocalNetworkGuard.validateFeederHubURL(hubURL)
+    }
+
+    /// Fetches metadata (`device_id`, `api_url`, `rssi`, `live_feed`) from an ESP32-S3 on the local LAN (`GET http://<ip>/info`).
+    func fetchLocalFeederInfo(cameraURL: URL) async throws -> LocalFeederInfoResponse {
+        guard LocalNetworkGuard.isLocalNetworkHost(cameraURL.host ?? "") else {
+            throw LocalNetworkError.nonLocalHostBlocked(cameraURL.host ?? "")
+        }
+        var req = URLRequest(url: cameraURL.appendingPathComponent("info"))
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.timeoutInterval = 4
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+        return try JSONDecoder().decode(LocalFeederInfoResponse.self, from: data)
+    }
+
+    /// Fetches a live JPEG snapshot directly from an ESP32-S3 on the local LAN (`http://<ip>/snap`).
+    func fetchLiveCameraSnapshot(cameraURL: URL) async throws -> Data {
+        guard LocalNetworkGuard.isLocalNetworkHost(cameraURL.host ?? "") else {
+            throw LocalNetworkError.nonLocalHostBlocked(cameraURL.host ?? "")
+        }
+        var comps = URLComponents(url: cameraURL.appendingPathComponent("snap"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [URLQueryItem(name: "t", value: "\(Int(Date().timeIntervalSince1970 * 1000))")]
+        var req = URLRequest(url: comps.url!)
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.timeoutInterval = 5
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+        return data
+    }
+
+    /// Triggers the bench ESP32-S3 on the local LAN (`POST http://<ip>/upload`) to snap and upload to its configured backend.
+    func triggerBenchCameraUpload(cameraURL: URL) async throws -> String {
+        guard LocalNetworkGuard.isLocalNetworkHost(cameraURL.host ?? "") else {
+            throw LocalNetworkError.nonLocalHostBlocked(cameraURL.host ?? "")
+        }
+        var req = URLRequest(url: cameraURL.appendingPathComponent("upload"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+        return String(data: data, encoding: .utf8) ?? "OK"
     }
 
     func fetchSightings(hubURL: String, limit: Int = 50) async throws -> [Sighting] {
@@ -172,10 +213,24 @@ final class AvianLensAPI {
         return try JSONDecoder().decode(MobilePhotoUploadResponse.self, from: data)
     }
 
-    func promoteRejectedPreview(hubURL: URL, sightingId: String, species: String, confidence: Double, deviceId: String) async throws {
+    func promoteRejectedPreview(
+        hubURL: URL,
+        sightingId: String,
+        species: String,
+        confidence: Double,
+        deviceId: String,
+        apiKey: String? = nil,
+        bearerToken: String? = nil
+    ) async throws {
         var req = URLRequest(url: hubURL.appendingPathComponent("api/v1/sightings/promote"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let apiKey, !apiKey.isEmpty {
+            req.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
+        }
+        if let bearerToken, !bearerToken.isEmpty {
+            req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        }
         let body: [String: Any] = [
             "sighting_id": sightingId,
             "species": species,
@@ -212,11 +267,25 @@ final class AvianLensAPI {
         try checkHTTP(resp, data: data)
     }
 
-    func patchSighting(hubURL: String, sightingId: String, species: String? = nil, favorite: Bool? = nil, userNotes: String? = nil) async throws {
+    func patchSighting(
+        hubURL: String,
+        sightingId: String,
+        species: String? = nil,
+        favorite: Bool? = nil,
+        userNotes: String? = nil,
+        apiKey: String? = nil,
+        bearerToken: String? = nil
+    ) async throws {
         let base = try localBaseURL(hubURL)
         var req = URLRequest(url: base.appendingPathComponent("api/v1/sightings/\(sightingId)"))
         req.httpMethod = "PATCH"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let apiKey, !apiKey.isEmpty {
+            req.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
+        }
+        if let bearerToken, !bearerToken.isEmpty {
+            req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        }
         var body: [String: Any] = [:]
         if let species { body["species"] = species }
         if let favorite { body["favorite"] = favorite }
@@ -226,10 +295,21 @@ final class AvianLensAPI {
         try checkHTTP(resp, data: data)
     }
 
-    func deleteSighting(hubURL: String, sightingId: String) async throws {
+    func deleteSighting(
+        hubURL: String,
+        sightingId: String,
+        apiKey: String? = nil,
+        bearerToken: String? = nil
+    ) async throws {
         let base = try localBaseURL(hubURL)
         var req = URLRequest(url: base.appendingPathComponent("api/v1/sightings/\(sightingId)"))
         req.httpMethod = "DELETE"
+        if let apiKey, !apiKey.isEmpty {
+            req.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
+        }
+        if let bearerToken, !bearerToken.isEmpty {
+            req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        }
         let (data, resp) = try await session.data(for: req)
         try checkHTTP(resp, data: data)
     }

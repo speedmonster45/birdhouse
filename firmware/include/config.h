@@ -8,6 +8,7 @@
 #define BLE_SERVICE_UUID       "7a9c1000-4b2e-4f8a-9c31-1e2d3f4a5b60"
 #define BLE_CHAR_CONFIG_UUID   "7a9c1001-4b2e-4f8a-9c31-1e2d3f4a5b60" // Write JSON
 #define BLE_CHAR_STATUS_UUID   "7a9c1002-4b2e-4f8a-9c31-1e2d3f4a5b60" // Read/Notify
+#define BLE_CHAR_SCAN_UUID     "7a9c1003-4b2e-4f8a-9c31-1e2d3f4a5b60" // Read JSON 2.4 GHz scan list
 #define BLE_POP_PIN            "BIRD-2026"
 
 // Provisioning timing
