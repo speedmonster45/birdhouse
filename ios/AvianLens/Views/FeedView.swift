@@ -351,7 +351,7 @@ struct FeedView: View {
                 Divider().overlay(p.border)
 
                 HStack {
-                    Text(s.isSample ? "Sample tour card" : (s.mediaType == .audio ? "Bird Song Catch" : s.triggerReason))
+                    Text(s.isSample ? "Sample tour card" : (s.mediaType == .audio ? "Bird Song Catch" : AvianLensAPI.friendlyTriggerLabel(s.triggerReason)))
                         .font(.system(size: 12))
                         .foregroundColor(p.inkSoft)
                     Spacer()
@@ -364,6 +364,10 @@ struct FeedView: View {
                 .padding(.top, 4)
             }
             .padding(14)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                selectedSighting = s
+            }
         }
         .background(p.surface)
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(p.border, lineWidth: 1))

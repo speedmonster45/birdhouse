@@ -410,6 +410,88 @@ final class AvianLensCoreTests: XCTestCase {
         XCTAssertEqual(appBundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String, "1")
     }
 
+    // MARK: - 2d. T-024 Clean HTTP Readouts, Network-First Priority & Dev/Prod Split
+
+    func testFriendlyUploadReadoutDistillsRawHTTPAndJSON() {
+        let rawOk = #"HTTP 200: {"status":"ok","species":"Northern Cardinal","confidence":0.94,"sighting_id":"abc123"}"#
+        let okReadout = AvianLensAPI.formatFriendlyUploadReadout(rawOk)
+        XCTAssertEqual(okReadout, "Northern Cardinal (94% match) — Added to your Feed.")
+        XCTAssertFalse(okReadout.contains("HTTP 200"))
+        XCTAssertFalse(okReadout.contains("{"))
+
+        let rawSummary = #"HTTP 200: {"status":"rejected_non_bird","summary":"No bird confirmed — filtered out (human face detected)."}"#
+        XCTAssertEqual(
+            AvianLensAPI.formatFriendlyUploadReadout(rawSummary),
+            "No bird confirmed — filtered out (human face detected)."
+        )
+
+        let rawLow = #"HTTP 200: {"status":"rejected_low_confidence","species":"Mourning Dove","confidence":0.71,"threshold":0.85}"#
+        XCTAssertEqual(
+            AvianLensAPI.formatFriendlyUploadReadout(rawLow),
+            "Filtered out — top guess Mourning Dove (71%) is below the 85% gate."
+        )
+
+        XCTAssertEqual(AvianLensAPI.friendlyTriggerLabel("bird_perch"), "Feeder Perch")
+        XCTAssertEqual(AvianLensAPI.friendlyTriggerLabel("manual_check"), "Live Check-In")
+        XCTAssertEqual(AvianLensAPI.friendlyTriggerLabel("phone_camera"), "iPhone Photo")
+    }
+
+    func testPreferredLiveFeedPrioritizesNetworkCloudFeederOverLocalAndRestrictsRawIPToDev() {
+        let localOnly = PairedFeeder(
+            deviceId: "feeder-local-1",
+            displayName: "Local Bench",
+            hubURL: "http://192.168.86.10:8000",
+            pairedAt: Date(),
+            lastVerifiedLocalIP: "192.168.86.10",
+            networkLabel: "Home Wi-Fi",
+            isFavorite: false
+        )
+        let cloudConnected = PairedFeeder(
+            deviceId: "feeder-4480",
+            displayName: "Backyard Feeder",
+            hubURL: "https://avianlens-prod.onrender.com",
+            pairedAt: Date(),
+            lastVerifiedLocalIP: "192.168.86.153",
+            networkLabel: "AvianLens Cloud (HTTPS)",
+            isFavorite: false
+        )
+
+        // Even though localOnly is first in the array, network/cloud feeder is prioritized
+        let picked = LocalNetworkGuard.resolvePreferredLiveFeed(
+            paired: [localOnly, cloudConnected],
+            discovered: [],
+            fallbackCameraIP: "",
+            isDevBuild: false
+        )
+        XCTAssertEqual(picked?.deviceId, "feeder-4480")
+
+        // Raw local IP fallback without paired/discovered feeder is hidden in Prod, allowed in Dev
+        XCTAssertNil(LocalNetworkGuard.resolvePreferredLiveFeed(
+            paired: [],
+            discovered: [],
+            fallbackCameraIP: "192.168.86.153",
+            isDevBuild: false
+        ))
+        let devFallback = LocalNetworkGuard.resolvePreferredLiveFeed(
+            paired: [],
+            discovered: [],
+            fallbackCameraIP: "192.168.86.153",
+            isDevBuild: true
+        )
+        XCTAssertEqual(devFallback?.cameraHost, "192.168.86.153")
+        XCTAssertEqual(devFallback?.displayName, "Local Dev Camera")
+    }
+
+    func testAppEnvironmentProdVsDevSeparation() {
+        #if DEV_APP
+        XCTAssertTrue(AppEnvironment.isDevApp)
+        XCTAssertEqual(AppEnvironment.defaultCloudURL, "https://avianlens-dev.onrender.com")
+        #else
+        XCTAssertFalse(AppEnvironment.isDevApp)
+        XCTAssertEqual(AppEnvironment.defaultCloudURL, "https://avianlens-prod.onrender.com")
+        #endif
+    }
+
     // MARK: - 3. BirdCatalog Offline Acoustic Matching
 
     func testBirdCatalogAcousticMatchingSeparatesWhistleFromBroadbandCry() {
@@ -479,7 +561,7 @@ final class AvianLensCoreTests: XCTestCase {
 
         // Sandbox receipt MUST NEVER turn on TestFlight/Dev UI during App Review
         XCTAssertFalse(store.isTestFlightBuild)
-        #if DEBUG
+        #if DEV_APP
         XCTAssertTrue(store.isDevOrBetaBuild)
         #else
         XCTAssertFalse(store.isDevOrBetaBuild)

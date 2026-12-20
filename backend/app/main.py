@@ -42,9 +42,11 @@ from app.auth import (
     verify_google_id_token,
 )
 from app.classifier import (
+    AUTO_PASS_CONFIDENCE,
     GoogleBirdClassifier,
     analyze_bird_audio_with_llm,
     analyze_with_llm,
+    evaluate_bird_decision,
     hamming_distance_hex,
 )
 from app.db import AUDIO_DIR, IMG_DIR, OTA_DIR, THUMB_DIR, get_conn, init_db, is_postgres_enabled
@@ -1998,40 +2000,43 @@ async def ingest_frame(
 
     cls_out = classifier.predict(img_bytes, img_path, thumb_path, country=country, admin1=admin1)
 
-    if x_trigger != "manual_check" and (
-        cls_out.taxon_class == "empty" or cls_out.confidence < min_conf
-    ):
+    # Interpose verification/definition check whenever confidence < 92% or non-bird signal fires
+    needs_interpose = cls_out.confidence < AUTO_PASS_CONFIDENCE or cls_out.suspected_non_bird
+    llm = analyze_with_llm(img_bytes, cls_out, require_interpose=needs_interpose)
+    decision = evaluate_bird_decision(
+        cls_out,
+        llm,
+        min_conf=min_conf,
+        auto_pass_conf=AUTO_PASS_CONFIDENCE,
+    )
+
+    if not decision["accepted"]:
         _increment_rejected(x_device_id)
         img_path.unlink(missing_ok=True)
         thumb_path.unlink(missing_ok=True)
         return {
-            "status": "rejected_low_confidence",
-            "species": cls_out.top_species,
-            "confidence": cls_out.confidence,
+            "status": decision["status"],
+            "accepted": False,
+            "species": decision["species"],
+            "confidence": decision["confidence"],
             "threshold": min_conf,
+            "interposed": decision["interposed"],
+            "summary": decision["summary"],
             "cooldown_sec": cooldown_sec,
             "ota_url": ota_url,
         }
 
-    llm = analyze_with_llm(img_bytes, cls_out)
-
-    if x_trigger != "manual_check" and not llm.is_bird:
-        _increment_rejected(x_device_id)
-        img_path.unlink(missing_ok=True)
-        thumb_path.unlink(missing_ok=True)
-        return {
-            "status": "rejected_non_bird",
-            "species": llm.verified_species,
-            "confidence": cls_out.confidence,
-            "cooldown_sec": cooldown_sec,
-            "ota_url": ota_url,
-        }
+    verified_species = decision["species"]
+    final_confidence = float(decision["confidence"])
+    enriched_field_note = llm.field_note
+    if llm.species_definition.strip() and llm.species_definition.strip() not in enriched_field_note:
+        enriched_field_note = f"{llm.species_definition.strip()} {enriched_field_note}".strip()
 
     with get_conn() as conn:
         last_same_species = (
             conn.execute(
                 "SELECT MAX(timestamp) FROM sightings WHERE device_id=? AND verified_species=? AND is_bird=1 AND notified=1",
-                (x_device_id, llm.verified_species),
+                (x_device_id, verified_species),
             ).fetchone()[0]
             or 0
         )
@@ -2047,7 +2052,7 @@ async def ingest_frame(
 
     should_notify = (
         llm.is_bird
-        and cls_out.confidence >= min_conf
+        and final_confidence >= min_conf
         and not is_visual_dup
         and (now - last_same_species) >= COOLDOWN_SEC
     )
@@ -2056,7 +2061,7 @@ async def ingest_frame(
     notified_ok = False
     if should_notify:
         notified_ok = await send_bird_push(
-            llm.verified_species, cls_out.confidence, llm.field_note, sighting_id, base_url
+            verified_species, final_confidence, enriched_field_note, sighting_id, base_url
         )
 
     with get_conn() as conn:
@@ -2080,13 +2085,13 @@ async def ingest_frame(
                 cls_out.dhash_hex,
                 cls_out.taxon_class,
                 cls_out.top_species,
-                cls_out.confidence,
+                final_confidence,
                 json.dumps(cls_out.top3),
-                llm.verified_species,
-                int(llm.is_bird),
+                verified_species,
+                1,
                 llm.plumage_notes,
                 llm.behavior,
-                llm.field_note,
+                enriched_field_note,
                 int(llm.seed_tray_low),
                 int(notified_ok),
             ),
@@ -2094,10 +2099,13 @@ async def ingest_frame(
 
     return {
         "status": "ok",
+        "accepted": True,
         "sighting_id": sighting_id,
-        "species": llm.verified_species,
-        "is_bird": llm.is_bird,
-        "confidence": cls_out.confidence,
+        "species": verified_species,
+        "is_bird": True,
+        "confidence": final_confidence,
+        "interposed": decision["interposed"],
+        "summary": decision["summary"],
         "notified": notified_ok,
         "cooldown_sec": cooldown_sec,
         "ota_url": ota_url,
@@ -2437,27 +2445,35 @@ async def capture_mobile_bird_photo(
     img_path.write_bytes(img_bytes)
 
     cls_out = classifier.predict(img_bytes, img_path, thumb_path)
-    llm = analyze_with_llm(img_bytes, cls_out)
+    needs_interpose = cls_out.confidence < AUTO_PASS_CONFIDENCE or cls_out.suspected_non_bird
+    llm = analyze_with_llm(img_bytes, cls_out, require_interpose=needs_interpose)
+    decision = evaluate_bird_decision(
+        cls_out,
+        llm,
+        min_conf=DEFAULT_MIN_CONFIDENCE,
+        auto_pass_conf=AUTO_PASS_CONFIDENCE,
+    )
     user = get_current_user(request)
     owner_id = user["id"] if user else ""
 
-    final_species = species.strip() or llm.verified_species
+    final_species = species.strip() or decision["species"]
+    final_confidence = float(decision["confidence"])
     is_override = bool(species.strip())
     min_conf = DEFAULT_MIN_CONFIDENCE
 
-    if not force and not is_override and (not llm.is_bird or cls_out.confidence < min_conf):
+    if not force and not is_override and not decision["accepted"]:
         return {
             "status": "needs_confirmation",
             "accepted": False,
             "sighting_id": sighting_id,
             "species": final_species,
-            "confidence": cls_out.confidence,
+            "confidence": final_confidence,
             "threshold": min_conf,
             "top3": cls_out.top3,
             "field_note": llm.field_note,
             "plumage_notes": llm.plumage_notes,
             "preview_url": f"/images/{sighting_id}.jpg",
-            "message": f"Best guess: {final_species} ({int(cls_out.confidence * 100)}%). Confirm or pick species to save.",
+            "message": decision["summary"],
         }
 
     with get_conn() as conn:

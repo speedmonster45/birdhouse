@@ -29,6 +29,7 @@
 		583F18089BA4B0AE5106E547 /* FeatureFlags.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45D9CBF471F68157D0DCBC95 /* FeatureFlags.swift */; };
 		59E9E493CDEE7C474FA8D91D /* BirdSongCatcherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D4828AF097DA893CB39D7AA /* BirdSongCatcherView.swift */; };
 		5A7EF588941D5655DEE83AC8 /* BiomeParallaxBackdropView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64BC73BB5B1197222FA42202 /* BiomeParallaxBackdropView.swift */; };
+		61B3925FB0051D7F803B7F9E /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF632090D5CD9C87F4B46F4 /* AppEnvironment.swift */; };
 		67DAC317F3B7AADBDEF9F763 /* TopBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7328E2426B8B2184372DBEC /* TopBarView.swift */; };
 		6825DECBA56D6296301637C9 /* PhoneWatchBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69E0F59DC1705C2B45ADD993 /* PhoneWatchBridge.swift */; };
 		75E911ABDFA7732E0C8B9665 /* Feeder3DShowcaseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 210913B95984A9170C5AA49B /* Feeder3DShowcaseView.swift */; };
@@ -53,6 +54,7 @@
 		B036C009CEAE99A7F62084EF /* AvianLensSharedTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 728FAFFAF0BFB74EC1CADA90 /* AvianLensSharedTheme.swift */; };
 		B1F292F705CF17C438665963 /* BirdScheduleEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08AD9A76F6AECEC217C20827 /* BirdScheduleEngine.swift */; };
 		B54B3060ECF49AF33F60E2A7 /* OpenAudioScannerIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24F197D7ACD678B4A1FEA820 /* OpenAudioScannerIntent.swift */; };
+		C93FBDD6BE7DCBC6FFBCFF87 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF632090D5CD9C87F4B46F4 /* AppEnvironment.swift */; };
 		D497897A2696523801A8A954 /* LegalPrivacySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48431D10940BE7A0537E10B1 /* LegalPrivacySheet.swift */; };
 		D50C12BA861A29299E664D45 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F4A62210C7C8C64E5CCF200 /* RootTabView.swift */; };
 		D6DC65588E543DFF5B49B691 /* AuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA6A4719E8F6BC1CAB67721F /* AuthManager.swift */; };
@@ -183,6 +185,7 @@
 		9F1BAAFCCF9D390A87601E6A /* FeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedView.swift; sourceTree = "<group>"; };
 		A48E4EF454124FA1C2DF6F10 /* AvianLensControlsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvianLensControlsBundle.swift; sourceTree = "<group>"; };
 		AE19E13065B36233E61B2C1B /* AvianLensTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AvianLensTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AFF632090D5CD9C87F4B46F4 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
 		B19A93F116BF49CE19FB94CA /* BirdAudioRecorderService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BirdAudioRecorderService.swift; sourceTree = "<group>"; };
 		B1A2CB5CC42E9EDCFCA4D0A1 /* LifeListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifeListView.swift; sourceTree = "<group>"; };
 		B259B39256ED036DC84C9AD9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -267,6 +270,7 @@
 		5C46E4FE94DB6169FF6FA282 /* Shared */ = {
 			isa = PBXGroup;
 			children = (
+				AFF632090D5CD9C87F4B46F4 /* AppEnvironment.swift */,
 				E78577D1EAB01C0C89D209B8 /* AppVersion.swift */,
 				728FAFFAF0BFB74EC1CADA90 /* AvianLensSharedTheme.swift */,
 				08AD9A76F6AECEC217C20827 /* BirdScheduleEngine.swift */,
@@ -550,6 +554,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				61B3925FB0051D7F803B7F9E /* AppEnvironment.swift in Sources */,
 				FE85379ED58FA5EC35FABFDA /* AppVersion.swift in Sources */,
 				EC7ED1F372FBD923100EE2F4 /* AvianLensControlsBundle.swift in Sources */,
 				47E5707FA8CC9937B63F0667 /* AvianLensSharedTheme.swift in Sources */,
@@ -591,6 +596,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8BEDF7B4C8F85EA43F23A6AE /* AccountSheet.swift in Sources */,
+				C93FBDD6BE7DCBC6FFBCFF87 /* AppEnvironment.swift in Sources */,
 				7F22CEECC6BA7E3833AB0D4E /* AppVersion.swift in Sources */,
 				D6DC65588E543DFF5B49B691 /* AuthManager.swift in Sources */,
 				24A62BDF046385E8CAE821C5 /* AvianLensAPI.swift in Sources */,
@@ -679,6 +685,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				APP_DISPLAY_NAME = "AvianLens S3";
+				AVIANLENS_COMPANION_BUNDLE_ID = com.nathangillespie.avianlens.s3;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -737,6 +745,23 @@
 			};
 			name = Release;
 		};
+		1D13151AE16D63A56E1522C5 /* DevDebug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = AvianLensControls/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nathangillespie.avianlens.s3.dev.controls;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = DevDebug;
+		};
 		2F28420C63F544EA9C2B25AB /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -774,6 +799,112 @@
 			};
 			name = Release;
 		};
+		449D89A662C42F85D01AE82D /* DevDebug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				APP_DISPLAY_NAME = "AvianLens Dev";
+				AVIANLENS_COMPANION_BUNDLE_ID = com.nathangillespie.avianlens.s3.dev;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = 5ZHTR8ZY48;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.6.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG DEV_APP";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = DevDebug;
+		};
+		47ED2C85F18129C969C83F21 /* DevDebug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = AvianLensWatch/AvianLensWatch.entitlements;
+				INFOPLIST_FILE = AvianLensWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.nathangillespie.avianlens.s3.dev.watchkitapp;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = DevDebug;
+		};
+		57B1740213B4449E991200CC /* DevDebug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = AvianLens/AvianLens.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = AvianLens/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nathangillespie.avianlens.s3.dev;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = DevDebug;
+		};
 		5BD6526F0F5F5723CEF3D649 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -794,6 +925,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				APP_DISPLAY_NAME = "AvianLens S3";
+				AVIANLENS_COMPANION_BUNDLE_ID = com.nathangillespie.avianlens.s3;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -875,6 +1008,24 @@
 			};
 			name = Release;
 		};
+		7A145921648F2DCB30600F03 /* DevDebug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = AvianLensWatchWidgets/AvianLensWatchWidgets.entitlements;
+				INFOPLIST_FILE = AvianLensWatchWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nathangillespie.avianlens.s3.dev.watchkitapp.widgets;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = DevDebug;
+		};
 		A42CD347A8ECDDC7C1195B41 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -928,6 +1079,24 @@
 			};
 			name = Release;
 		};
+		D642077AB03B27BEEAF15325 /* DevDebug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nathangillespie.avianlens.s3.dev.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AvianLens.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AvianLens";
+			};
+			name = DevDebug;
+		};
 		DFB966272AAA9686398F3699 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -971,6 +1140,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				A42CD347A8ECDDC7C1195B41 /* Debug */,
+				57B1740213B4449E991200CC /* DevDebug */,
 				398204AC2E065D85300A25B7 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -980,6 +1150,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				6218E0EE2FB3A64BBFB14F1E /* Debug */,
+				449D89A662C42F85D01AE82D /* DevDebug */,
 				0328A1599F7BD7DD90745314 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -989,6 +1160,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				01A6F704FE8B36B87FC309A0 /* Debug */,
+				D642077AB03B27BEEAF15325 /* DevDebug */,
 				2F28420C63F544EA9C2B25AB /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -998,6 +1170,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				AB2760535DC0D54706C4941C /* Debug */,
+				1D13151AE16D63A56E1522C5 /* DevDebug */,
 				B7BBBBAA6C626BF292A061F1 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -1007,6 +1180,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				5BD6526F0F5F5723CEF3D649 /* Debug */,
+				47ED2C85F18129C969C83F21 /* DevDebug */,
 				642539BB1193BCA8F94EDADD /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -1016,6 +1190,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				E71B3D2C1237FEBA4A9F1B96 /* Debug */,
+				7A145921648F2DCB30600F03 /* DevDebug */,
 				DFB966272AAA9686398F3699 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;

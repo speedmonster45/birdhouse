@@ -35,11 +35,22 @@ struct TopBarView: View {
                 .accessibilityLabel("Open 3D Birdhouse & Bird Model")
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("AvianLens S3")
-                        .font(SanctuaryFont.serif(18, weight: .bold))
-                        .foregroundColor(Color(hex: 0xF7F5F0))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                    HStack(spacing: 6) {
+                        Text(AppEnvironment.displayName)
+                            .font(SanctuaryFont.serif(18, weight: .bold))
+                            .foregroundColor(Color(hex: 0xF7F5F0))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        if AppEnvironment.isDevApp {
+                            Text("DEV")
+                                .font(.system(size: 9, weight: .black))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color(hex: 0x7C3AED))
+                                .clipShape(Capsule())
+                        }
+                    }
 
                     HStack(spacing: 5) {
                         Circle()
@@ -55,8 +66,8 @@ struct TopBarView: View {
                 Spacer(minLength: 2)
 
                 HStack(spacing: 6) {
-                    #if DEBUG
-                    // 1-Tap Dedicated A/B Testing & Feature Flags Switchboard (Xcode Debug builds only!)
+                    #if DEV_APP
+                    // 1-Tap Dedicated A/B Testing & Feature Flags Switchboard (AvianLensDev scheme ONLY!)
                     if flags.isDevOrBetaBuild && flags.devABSwitchboard {
                         Button {
                             store.isABLabOpen = true

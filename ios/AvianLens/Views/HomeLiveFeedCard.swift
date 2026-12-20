@@ -19,8 +19,15 @@ struct HomeLiveFeedCard: View {
     @State private var lastLatencyMs: Int = 0
     @State private var statusHint: String = "Connecting to live backyard camera..."
     @State private var errorHint: String? = nil
+    @State private var selectedCloudSighting: Sighting? = nil
 
     private let api = AvianLensAPI()
+
+    private var latestCloudPhotoSighting: Sighting? {
+        store.effectiveSightings.first(where: {
+            $0.isBird && !$0.isSample && $0.mediaType == .photo && !$0.imagePath.isEmpty
+        })
+    }
 
     private var activeFeed: PreferredLiveCameraFeed? {
         if let manualDev = selectedDeviceId {
@@ -59,6 +66,7 @@ struct HomeLiveFeedCard: View {
 
     private var shouldStream: Bool {
         activeFeed != nil &&
+        networkGuard.isOnWiFi &&
         !activeHost.isEmpty &&
         !isPaused &&
         store.selectedTab == .feed &&
@@ -67,7 +75,7 @@ struct HomeLiveFeedCard: View {
     }
 
     private var streamTaskKey: String {
-        "\(shouldStream)|\(activeHost)|\(activeFeed?.deviceId ?? "")"
+        "\(shouldStream)|\(networkGuard.isOnWiFi)|\(activeHost)|\(activeFeed?.deviceId ?? "")"
     }
 
     var body: some View {
@@ -82,6 +90,9 @@ struct HomeLiveFeedCard: View {
         }
         .task(id: streamTaskKey) {
             await runInlineStreamLoop()
+        }
+        .sheet(item: $selectedCloudSighting) { sighting in
+            SightingDetailSheet(sighting: sighting)
         }
     }
 
@@ -129,13 +140,19 @@ struct HomeLiveFeedCard: View {
                 .accessibilityLabel(feed.isFavorite ? "Unfavorite Camera Feed" : "Favorite Camera Feed")
             }
 
-            // Interactive Live Video Viewport (Tap to Hone In!)
+            // Interactive Live Video Viewport (Wi-Fi Live Stream OR Cellular Latest Cloud Capture!)
             ZStack {
                 RoundedRectangle(cornerRadius: 14)
                     .fill(Color(hex: 0x0E1B18))
                     .frame(height: 215)
 
-                if let img = currentImage {
+                if !networkGuard.isOnWiFi, let latest = latestCloudPhotoSighting {
+                    SightingPhotoView(imagePath: latest.imagePath, hubURL: networkGuard.activeHubURL)
+                        .frame(height: 215)
+                        .frame(maxWidth: .infinity)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                } else if let img = currentImage {
                     Image(uiImage: img)
                         .resizable()
                         .scaledToFill()
@@ -145,10 +162,12 @@ struct HomeLiveFeedCard: View {
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                 } else {
                     VStack(spacing: 8) {
-                        Image(systemName: activeHost.isEmpty ? "wifi.exclamationmark" : "video.badge.waveform")
+                        Image(systemName: !networkGuard.isOnWiFi ? "icloud.fill" : (activeHost.isEmpty ? "wifi.exclamationmark" : "video.badge.waveform"))
                             .font(.system(size: 30))
                             .foregroundColor(Color(hex: 0x7BA399))
-                        Text(activeHost.isEmpty ? "\(feed.displayName) — Tap Find on Wi-Fi to stream live" : (errorHint ?? statusHint))
+                        Text(!networkGuard.isOnWiFi
+                             ? "\(feed.displayName) — Viewing from Cellular. Your cloud bird feed stays synced anywhere!"
+                             : (activeHost.isEmpty ? "\(feed.displayName) — Tap Find on Wi-Fi to stream live" : (errorHint ?? statusHint)))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundColor(Color(hex: 0xC6D9D4))
                             .multilineTextAlignment(.center)
@@ -161,7 +180,7 @@ struct HomeLiveFeedCard: View {
                     HStack {
                         HStack(spacing: 5) {
                             Circle()
-                                .fill(isPaused ? p.amber : (currentImage != nil ? Color(hex: 0xEF4444) : Color(hex: 0x4ADE80)))
+                                .fill(!networkGuard.isOnWiFi ? Color(hex: 0x38BDF8) : (isPaused ? p.amber : (currentImage != nil ? Color(hex: 0xEF4444) : Color(hex: 0x4ADE80))))
                                 .frame(width: 7, height: 7)
                             Text(liveOverlayBadgeText(feed: feed))
                                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
@@ -175,23 +194,42 @@ struct HomeLiveFeedCard: View {
 
                         Spacer()
 
-                        // Hone In (Expand to Zoomable Live Feed)
-                        Button {
-                            openHoneIn(for: feed)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .font(.system(size: 10.5, weight: .bold))
-                                Text("Hone In")
-                                    .font(.system(size: 10.5, weight: .bold))
+                        if !networkGuard.isOnWiFi, let latest = latestCloudPhotoSighting {
+                            Button {
+                                selectedCloudSighting = latest
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "info.circle.fill")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                    Text(latest.displaySpecies)
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(Color.black.opacity(0.68))
+                                .clipShape(Capsule())
                             }
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(Color.black.opacity(0.68))
-                            .clipShape(Capsule())
+                        } else {
+                            // Hone In (Expand to Zoomable Live Feed)
+                            Button {
+                                openHoneIn(for: feed)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                    Text("Hone In")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                }
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(Color.black.opacity(0.68))
+                                .clipShape(Capsule())
+                            }
+                            .accessibilityLabel("Hone In on \(feed.displayName)")
                         }
-                        .accessibilityLabel("Hone In on \(feed.displayName)")
                     }
                     .padding(10)
 
@@ -200,7 +238,11 @@ struct HomeLiveFeedCard: View {
             }
             .contentShape(RoundedRectangle(cornerRadius: 14))
             .onTapGesture {
-                openHoneIn(for: feed)
+                if !networkGuard.isOnWiFi, let latest = latestCloudPhotoSighting {
+                    selectedCloudSighting = latest
+                } else {
+                    openHoneIn(for: feed)
+                }
             }
 
             // Multi-Camera Switcher Pills (if multiple paired or discovered cameras exist)
@@ -240,7 +282,32 @@ struct HomeLiveFeedCard: View {
 
             // Action Controls Row
             HStack(spacing: 8) {
-                if activeHost.isEmpty {
+                if !networkGuard.isOnWiFi {
+                    Button {
+                        Task { await store.queueRemoteSnapshot() }
+                    } label: {
+                        Label("Queue Cloud Check-In", systemImage: "icloud.and.arrow.down")
+                            .font(.system(size: 12, weight: .bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8.5)
+                            .background(networkGuard.canRemoteControlActiveFeeder ? p.accent : p.surfaceAlt)
+                            .foregroundColor(networkGuard.canRemoteControlActiveFeeder ? .white : p.inkSoft)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .disabled(!networkGuard.canRemoteControlActiveFeeder)
+
+                    Button {
+                        Task { await store.refreshAll() }
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .bold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8.5)
+                            .background(p.sageBg)
+                            .foregroundColor(p.sageInk)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                } else if activeHost.isEmpty {
                     Button {
                         networkGuard.startLocalDiscovery()
                     } label: {
@@ -370,6 +437,7 @@ struct HomeLiveFeedCard: View {
     }
 
     private func liveOverlayBadgeText(feed: PreferredLiveCameraFeed) -> String {
+        if !networkGuard.isOnWiFi { return "CELLULAR · \(feed.displayName)" }
         if isPaused { return "PAUSED · \(feed.displayName)" }
         if currentImage != nil { return "LIVE · \(feed.displayName) · \(lastLatencyMs)ms" }
         return feed.displayName
@@ -466,11 +534,12 @@ struct HomeLiveFeedCard: View {
         defer { isUploading = false }
         do {
             let url = try LocalNetworkGuard.validateLiveCameraPreviewURL(host)
-            _ = try await api.triggerBenchCameraUpload(cameraURL: url)
-            store.showToast("Captured & identified live frame!")
+            let raw = try await api.triggerBenchCameraUpload(cameraURL: url)
+            let friendly = AvianLensAPI.formatFriendlyUploadReadout(raw)
+            store.showToast(friendly)
             await store.refreshAll()
         } catch {
-            store.showToast("Snap failed: \(error.localizedDescription)")
+            store.showToast(error.localizedDescription)
         }
     }
 }

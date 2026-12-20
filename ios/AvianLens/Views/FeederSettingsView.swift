@@ -673,8 +673,8 @@ struct FeederSettingsView: View {
                     .shadow(color: p.shadowColor, radius: 10, x: 0, y: 4)
                 }
 
-                #if DEBUG
-                // 4. Compact Launcher for Dedicated A/B Testing & Feature Flags Switchboard (Xcode Debug only)
+                #if DEV_APP
+                // 4. Compact Launcher for Dedicated A/B Testing & Feature Flags Switchboard (AvianLensDev only)
                 if flags.isDevOrBetaBuild && flags.devABSwitchboard {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {

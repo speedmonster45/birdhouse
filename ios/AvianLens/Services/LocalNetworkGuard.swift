@@ -71,25 +71,43 @@ final class LocalNetworkGuard: ObservableObject {
     }
 
     /// Preferred live camera feed for Home Screen & camera hone-in (v1.6.0):
-    /// 1) First favorited paired feeder, 2) otherwise first paired feeder, 3) otherwise first LAN-discovered feeder.
+    /// Prioritizes network/cloud-connected feeders over local-only ones, and first favorited over first in list.
+    /// Raw local IP fallback without a paired feeder is restricted to the Dev app build.
     var preferredLiveFeed: PreferredLiveCameraFeed? {
         Self.resolvePreferredLiveFeed(
             paired: pairedFeeders,
             discovered: discoveredFeeders,
-            fallbackCameraIP: lastBenchCameraIP
+            fallbackCameraIP: lastBenchCameraIP,
+            isDevBuild: AppEnvironment.isDevApp
         )
     }
 
     /// Pure deterministic camera feed selection helper (v1.6.0).
+    /// Priority:
+    /// 1) First favorited network/cloud-connected feeder -> first favorited local feeder
+    /// 2) First network/cloud-connected paired feeder -> first local paired feeder
+    /// 3) First LAN-discovered feeder
+    /// 4) Raw local IP fallback (Dev build only)
     nonisolated static func resolvePreferredLiveFeed(
         paired: [PairedFeeder],
         discovered: [DiscoveredFeederOnLAN],
-        fallbackCameraIP: String
+        fallbackCameraIP: String,
+        isDevBuild: Bool = false
     ) -> PreferredLiveCameraFeed? {
         let cleanFallback = fallbackCameraIP.trimmingCharacters(in: .whitespacesAndNewlines)
         let validFallback = isLocalNetworkHost(cleanFallback) ? cleanFallback : ""
 
-        if let chosen = paired.first(where: { $0.isFavorite }) ?? paired.first {
+        let favorites = paired.filter { $0.isFavorite }
+        let chosen: PairedFeeder?
+        if !favorites.isEmpty {
+            chosen = favorites.first(where: { isOfficialAvianLensCloudURL($0.hubURL) }) ?? favorites.first
+        } else if !paired.isEmpty {
+            chosen = paired.first(where: { isOfficialAvianLensCloudURL($0.hubURL) }) ?? paired.first
+        } else {
+            chosen = nil
+        }
+
+        if let chosen {
             let discoveredHost = discovered.first(where: {
                 $0.deviceId.caseInsensitiveCompare(chosen.deviceId) == .orderedSame
             })?.host
@@ -131,10 +149,10 @@ final class LocalNetworkGuard: ObservableObject {
             )
         }
 
-        if !validFallback.isEmpty {
+        if isDevBuild && !validFallback.isEmpty {
             return PreferredLiveCameraFeed(
                 deviceId: "feeder-local",
-                displayName: "Local Feeder",
+                displayName: "Local Dev Camera",
                 cameraHost: validFallback,
                 isFavorite: false,
                 pairedFeederId: nil,
@@ -299,6 +317,16 @@ final class LocalNetworkGuard: ObservableObject {
         return (validURL, key)
     }
 
+    var activeUsesCloudHub: Bool {
+        guard let feeder = activeFeeder else { return false }
+        return Self.isOfficialAvianLensCloudURL(feeder.hubURL)
+    }
+
+    /// True whenever the active feeder can sync sightings & status (Wi-Fi OR Cellular for Cloud hubs; Wi-Fi for LAN hubs).
+    var canSyncActiveFeeder: Bool {
+        canRemoteControlActiveFeeder
+    }
+
     var canRemoteControlActiveFeeder: Bool {
         guard let feeder = activeFeeder else { return false }
         guard let url = try? Self.validateFeederHubURL(feeder.hubURL) else { return false }
@@ -412,21 +440,23 @@ final class LocalNetworkGuard: ObservableObject {
             let cellular = path.usesInterfaceType(.cellular)
             let ok = path.status == .satisfied
 
-            let summary: String
-            if !ok {
-                summary = "Offline (On-the-Go Song Catching Active)"
-            } else if wifi {
-                summary = "Local Wi-Fi Connected (Paired Feeders Authorized)"
-            } else if cellular {
-                summary = "Cellular / Away — Feeder Remote Locked (LAN-Only)"
-            } else {
-                summary = "Local Interface Active"
-            }
-
             Task { @MainActor in
-                self?.isOnWiFi = wifi
-                self?.isConnected = ok
-                self?.connectionSummary = summary
+                guard let self else { return }
+                self.isOnWiFi = wifi
+                self.isConnected = ok
+                if !ok {
+                    self.connectionSummary = "Offline — On-the-Go Song Catching Active"
+                } else if wifi {
+                    self.connectionSummary = self.activeUsesCloudHub
+                        ? "Wi-Fi & Cloud Connected (Live Feed + Anywhere Sync)"
+                        : "Home Wi-Fi Connected (Paired Feeders Authorized)"
+                } else if cellular {
+                    self.connectionSummary = self.activeUsesCloudHub
+                        ? "Cellular Connected — Viewing Birds from Anywhere"
+                        : "Cellular — Cloud Sync Active (Home Wi-Fi for Live Stream)"
+                } else {
+                    self.connectionSummary = "Connected"
+                }
             }
         }
         pathMonitor.start(queue: monitorQueue)

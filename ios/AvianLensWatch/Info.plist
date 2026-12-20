@@ -38,6 +38,6 @@
 	<key>WKApplication</key>
 	<true/>
 	<key>WKCompanionAppBundleIdentifier</key>
-	<string>com.nathangillespie.avianlens.s3</string>
+	<string>$(AVIANLENS_COMPANION_BUNDLE_ID)</string>
 </dict>
 </plist>

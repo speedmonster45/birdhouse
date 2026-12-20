@@ -18,6 +18,10 @@ TFLITE_LABELS_PATH = os.getenv("BIRDS_LABELS_PATH", "./models/birds_v1_labels.cs
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
 
+AUTO_PASS_CONFIDENCE = float(os.getenv("AUTO_PASS_CONFIDENCE", "0.92"))
+INTERPOSE_CONFIDENCE = float(os.getenv("MIN_CONFIDENCE", "0.85"))
+
+
 @dataclass
 class ClassificationOutput:
     taxon_class: str  # "aves" | "mammalia" | "empty" | "unknown"
@@ -27,6 +31,11 @@ class ClassificationOutput:
     top3: list[dict]
     bbox_norm: Optional[list[float]]  # [xmin, ymin, width, height] normalized 0..1
     dhash_hex: str
+    background_prob: float = 0.0
+    top1_margin: float = 1.0
+    multi_crop_agreement: bool = True
+    suspected_non_bird: bool = False
+    non_bird_reason: str = ""
 
 
 class BirdLLMAnalysis(BaseModel):
@@ -36,6 +45,9 @@ class BirdLLMAnalysis(BaseModel):
     behavior: str
     field_note: str
     seed_tray_low: bool
+    verified_confidence: float = 0.0
+    species_definition: str = ""
+    rejection_reason: str = ""
 
 
 class BirdAudioCandidate(BaseModel):
@@ -50,6 +62,106 @@ class BirdAudioAnalysis(BaseModel):
     vocalization_type: str
     field_note: str
     top3: list[BirdAudioCandidate]
+
+
+def _center_square_crop(img: Image.Image, scale: float = 1.0) -> Image.Image:
+    """Aspect-preserving center square crop (optionally zoomed to inner perch ROI)."""
+    w, h = img.size
+    side = max(16, int(min(w, h) * scale))
+    left = max(0, (w - side) // 2)
+    top = max(0, (h - side) // 2)
+    return img.crop((left, top, left + side, top + side))
+
+
+def estimate_human_skin_ratio(img: Image.Image) -> float:
+    """Estimates fraction of center frame matching warm human skin tones in YCbCr space.
+    Used only as a soft interposing signal when confidence is below 92% — never vetoes sharp high-confidence birds."""
+    center = _center_square_crop(img, scale=0.72).resize((96, 96)).convert("YCbCr")
+    arr = np.asarray(center, dtype=np.uint8)
+    y = arr[:, :, 0]
+    cb = arr[:, :, 1]
+    cr = arr[:, :, 2]
+    skin_mask = (y >= 65) & (cb >= 82) & (cb <= 124) & (cr >= 138) & (cr <= 173)
+    return float(np.mean(skin_mask))
+
+
+def evaluate_bird_decision(
+    cls_out: ClassificationOutput,
+    llm: BirdLLMAnalysis,
+    min_conf: float = INTERPOSE_CONFIDENCE,
+    auto_pass_conf: float = AUTO_PASS_CONFIDENCE,
+) -> dict:
+    """3-tier classification decision gate:
+    - Tier 1 (>= 92%): Auto-pass bird classification unless explicitly vetoed as non-bird.
+    - Tier 2 (85%..92% or < 85%): Interposing definition/verification check (Gemini or TTA/margin/non-bird guard).
+    - Tier 3 (< 85% or non-bird): Cleanly rejected with a user-friendly summary readout.
+    """
+    gate_pct = int(round(min_conf * 100))
+    effective_conf = float(cls_out.confidence)
+    gemini_verified = bool(llm.is_bird and llm.verified_confidence > 0.0)
+    if gemini_verified:
+        effective_conf = max(effective_conf, float(llm.verified_confidence))
+
+    species = (llm.verified_species or cls_out.top_species or "Unknown Bird").strip()
+    conf_pct = int(round(effective_conf * 100))
+    interposed = cls_out.confidence < auto_pass_conf or cls_out.suspected_non_bird
+
+    # Hard non-bird rejection (empty perch, mammal, human face/hand, or Gemini veto)
+    if cls_out.taxon_class == "empty" or not llm.is_bird:
+        reason = (llm.rejection_reason or cls_out.non_bird_reason or "No bird detected in frame").strip()
+        return {
+            "accepted": False,
+            "status": "rejected_non_bird",
+            "species": species,
+            "confidence": round(effective_conf, 3),
+            "interposed": interposed,
+            "summary": f"No bird confirmed — filtered out ({reason}).",
+        }
+
+    # Tier 1: High-confidence >= 92% bird classification passes immediately
+    if effective_conf >= auto_pass_conf and not (cls_out.suspected_non_bird and not gemini_verified):
+        return {
+            "accepted": True,
+            "status": "ok",
+            "species": species,
+            "confidence": round(effective_conf, 3),
+            "interposed": False,
+            "summary": f"{species} ({conf_pct}% match) — Added to your Feed.",
+        }
+
+    # Tier 2: Interposing guard when offline (no Gemini verification) and non-bird heuristic triggered
+    if cls_out.suspected_non_bird and not gemini_verified:
+        reason = cls_out.non_bird_reason or "Subject did not pass bird verification"
+        return {
+            "accepted": False,
+            "status": "rejected_non_bird",
+            "species": species,
+            "confidence": round(effective_conf, 3),
+            "interposed": True,
+            "summary": f"No bird confirmed — filtered out ({reason}).",
+        }
+
+    # Tier 3: Below 85% confidence threshold after interposing check
+    if effective_conf < min_conf:
+        return {
+            "accepted": False,
+            "status": "rejected_low_confidence",
+            "species": species,
+            "confidence": round(effective_conf, 3),
+            "interposed": True,
+            "summary": f"Filtered out — top guess {species} ({conf_pct}%) is below the {gate_pct}% gate.",
+        }
+
+    # Verified between 85% and 92%
+    defn = f" {llm.species_definition.strip()}" if llm.species_definition.strip() else ""
+    return {
+        "accepted": True,
+        "status": "ok",
+        "species": species,
+        "confidence": round(effective_conf, 3),
+        "interposed": True,
+        "summary": f"{species} ({conf_pct}% verified match) — Added to your Feed.{defn}",
+    }
 
 
 def compute_dhash_and_thumbnail(
@@ -218,22 +330,57 @@ class GoogleBirdClassifier:
                 dhash_hex=dhash_hex,
             )
 
-        # Option B: Google AIY Vision Birds V1 (LiteRT 224x224 uint8)
+        # Option B: Google AIY Vision Birds V1 (LiteRT 224x224 uint8 with 3-Crop TTA & Non-Bird Guard)
         dhash_hex = compute_dhash_and_thumbnail(img_bytes, thumb_path, None)
         if self.interpreter is not None:
-            img = Image.open(io.BytesIO(img_bytes)).convert("RGB").resize((224, 224))
-            arr = np.expand_dims(np.asarray(img, dtype=np.uint8), axis=0)
-            self.interpreter.set_tensor(self.in_idx, arr)
-            self.interpreter.invoke()
-            raw = self.interpreter.get_tensor(self.out_idx)[0]
-            probs = raw.astype(np.float32) / 255.0
+            full_img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+            crops = [
+                _center_square_crop(full_img, scale=1.0).resize((224, 224)),
+                _center_square_crop(full_img, scale=0.72).resize((224, 224)),
+                _center_square_crop(full_img, scale=1.0).transpose(Image.FLIP_LEFT_RIGHT).resize((224, 224)),
+            ]
+            prob_stack = []
+            crop_top_ids = []
+            for crop in crops:
+                arr = np.expand_dims(np.asarray(crop, dtype=np.uint8), axis=0)
+                self.interpreter.set_tensor(self.in_idx, arr)
+                self.interpreter.invoke()
+                raw = self.interpreter.get_tensor(self.out_idx)[0]
+                p = raw.astype(np.float32) / 255.0
+                prob_stack.append(p)
+                crop_top_ids.append(int(np.argmax(p)))
+
+            probs = np.mean(prob_stack, axis=0)
             top3_idx = np.argsort(probs)[-3:][::-1]
             top3 = []
             for idx in top3_idx:
                 name = self.labels_by_id.get(int(idx), f"class_{idx}")
                 top3.append({"species": name, "confidence": round(float(probs[idx]), 3)})
             top = top3[0]
+            top1_prob = float(probs[top3_idx[0]])
+            top2_prob = float(probs[top3_idx[1]]) if len(top3_idx) > 1 else 0.0
+            top1_margin = max(0.0, top1_prob - top2_prob)
+            bg_prob = float(probs[964]) if len(probs) > 964 else 0.0
+            multi_crop_agreement = crop_top_ids[0] == crop_top_ids[1]
+
             is_bg = top["species"].lower() == "background"
+            skin_ratio = estimate_human_skin_ratio(full_img)
+
+            suspected_non_bird = False
+            non_bird_reason = ""
+            if is_bg or bg_prob >= 0.18:
+                suspected_non_bird = True
+                non_bird_reason = "mostly background or non-bird scene"
+            elif skin_ratio >= 0.24 and (top1_prob < AUTO_PASS_CONFIDENCE or top1_margin < 0.35):
+                suspected_non_bird = True
+                non_bird_reason = "possible person or hand in frame"
+            elif not multi_crop_agreement and top1_prob < INTERPOSE_CONFIDENCE:
+                suspected_non_bird = True
+                non_bird_reason = "inconsistent framing across crops"
+            elif top1_margin < 0.15 and top1_prob < AUTO_PASS_CONFIDENCE:
+                suspected_non_bird = True
+                non_bird_reason = "ambiguous species match"
+
             return ClassificationOutput(
                 taxon_class="empty" if is_bg else "aves",
                 is_bird=not is_bg,
@@ -242,6 +389,11 @@ class GoogleBirdClassifier:
                 top3=top3,
                 bbox_norm=None,
                 dhash_hex=dhash_hex,
+                background_prob=round(bg_prob, 3),
+                top1_margin=round(top1_margin, 3),
+                multi_crop_agreement=multi_crop_agreement,
+                suspected_non_bird=suspected_non_bird,
+                non_bird_reason=non_bird_reason,
             )
 
         # Graceful bench fallback before model weights are downloaded
@@ -256,29 +408,47 @@ class GoogleBirdClassifier:
         )
 
 
-def analyze_with_llm(img_bytes: bytes, cls_out: ClassificationOutput) -> BirdLLMAnalysis:
-    """Optional Gemini 2.5 Flash tie-breaker for plumage, behavior, squirrel guard & seed check."""
+def analyze_with_llm(
+    img_bytes: bytes,
+    cls_out: ClassificationOutput,
+    require_interpose: bool = False,
+) -> BirdLLMAnalysis:
+    """Gemini 2.5 Flash interposing bird-vs-non-bird verifier, species definition & field-note enricher."""
     if not GEMINI_API_KEY:
+        is_confirmed_bird = cls_out.is_bird and not cls_out.suspected_non_bird
         return BirdLLMAnalysis(
-            is_bird=cls_out.is_bird,
+            is_bird=is_confirmed_bird,
             verified_species=cls_out.top_species,
-            plumage_notes="Optional LLM enrichment disabled (set GEMINI_API_KEY in .env)",
+            plumage_notes="Visual plumage verification available when cloud vision enrichment is active.",
             behavior="Perching at feeder",
-            field_note=f"Identified by Google classifier ({int(cls_out.confidence * 100)}% match).",
+            field_note=f"Identified by AvianLens vision classifier ({int(cls_out.confidence * 100)}% match).",
             seed_tray_low=False,
+            verified_confidence=0.0,
+            species_definition="",
+            rejection_reason=cls_out.non_bird_reason if not is_confirmed_bird else "",
         )
 
     from google import genai
     from google.genai import types
 
     client = genai.Client(api_key=GEMINI_API_KEY)
+    interpose_note = (
+        "This capture fell below the 92% fast-pass bar or triggered a non-bird check. "
+        "Perform a strict bird-vs-non-bird audit before confirming any species. "
+        if require_interpose
+        else ""
+    )
     prompt = (
-        "You are an ornithologist analyzing a backyard smart bird feeder photo. "
-        f"Our fast Google vision classifier returned top-3 candidates: {json.dumps(cls_out.top3)}. "
-        "Inspect the photo directly. Verify whether an actual bird is present (reject squirrels, "
-        "chipmunks, empty perches, or shadows with is_bird=false). Confirm or correct the common "
-        "species name, note sex/plumage if visible, describe behavior, write one crisp fun field-guide "
-        "sentence, and check if the visible seed tray looks nearly empty (seed_tray_low)."
+        "You are an expert ornithologist verifying a smart bird feeder photo. "
+        + interpose_note
+        + f"Our fast vision classifier returned top-3 candidates: {json.dumps(cls_out.top3)}. "
+        "Inspect the photo directly. CRITICAL: If the subject is a human (face, person, hand), "
+        "pet, squirrel, chipmunk, indoor room/desk, empty perch, or blurry non-bird object, "
+        "you MUST set is_bird=false and explain briefly in rejection_reason. "
+        "Only if a real wild bird is clearly visible, set is_bird=true, confirm or correct the "
+        "common species name (verified_species), provide verified_confidence (0.0 to 1.0), write a "
+        "crisp 1-sentence ornithological species_definition (identifying field marks), note plumage "
+        "and behavior, write one fun field_note sentence, and check if the seed tray looks empty (seed_tray_low)."
     )
 
     resp = client.models.generate_content(
@@ -290,7 +460,7 @@ def analyze_with_llm(img_bytes: bytes, cls_out: ClassificationOutput) -> BirdLLM
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=BirdLLMAnalysis,
-            temperature=0.2,
+            temperature=0.15,
         ),
     )
     return BirdLLMAnalysis.model_validate_json(resp.text)

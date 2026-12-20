@@ -125,7 +125,7 @@ private struct AuthConfigResponse: Decodable {
 final class AuthManager: NSObject, ObservableObject {
     private static let tokenKeychainAccount = "avianlens_user_session_token_v1"
     private static let accountServerKey = "avianlens_account_server_url_v1"
-    static let defaultProdAccountServer = "https://avianlens-prod.onrender.com"
+    static var defaultProdAccountServer: String { AppEnvironment.defaultCloudURL }
     private static let deprecatedCloudRunServer = "https://birdhouse-131582686701.us-central1.run.app"
 
     @Published var accountServerURL: String {

@@ -363,13 +363,104 @@ final class AvianLensAPI {
         return try JSONDecoder().decode(AudioSightingUploadResponse.self, from: data)
     }
 
+    /// Distills raw ESP32 `/upload` / backend ingest responses (e.g. `"HTTP 200: {\"status\":\"ok\",...}"`)
+    /// into clean, human-readable birding readouts with zero JSON or HTTP status decorators.
+    nonisolated static func formatFriendlyUploadReadout(_ rawResponse: String) -> String {
+        let trimmed = rawResponse.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "Capture completed." }
+
+        // Extract JSON body if prefixed with `HTTP 200: {...}`
+        var jsonCandidate = trimmed
+        if let braceIdx = trimmed.firstIndex(of: "{") {
+            jsonCandidate = String(trimmed[braceIdx...])
+        }
+
+        if let data = jsonCandidate.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let summary = obj["summary"] as? String, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return summary.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let message = obj["message"] as? String, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return message.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let status = (obj["status"] as? String ?? "").lowercased()
+            let species = (obj["species"] as? String ?? "Bird").trimmingCharacters(in: .whitespacesAndNewlines)
+            let confPct: Int? = (obj["confidence"] as? Double).map { Int(($0 * 100.0).rounded()) }
+            let gatePct: Int = (obj["threshold"] as? Double).map { Int(($0 * 100.0).rounded()) } ?? 85
+
+            switch status {
+            case "ok":
+                if let pct = confPct {
+                    return "\(species) (\(pct)% match) — Added to your Feed."
+                }
+                return "\(species) — Added to your Feed."
+            case "rejected_non_bird":
+                return "No bird confirmed — filtered out."
+            case "rejected_low_confidence":
+                if let pct = confPct {
+                    return "Filtered out — top guess \(species) (\(pct)%) is below the \(gatePct)% gate."
+                }
+                return "Filtered out — confidence below the \(gatePct)% gate."
+            default:
+                if let detail = obj["detail"] as? String, !detail.isEmpty {
+                    return detail
+                }
+            }
+        }
+
+        // Strip bare `HTTP 200:` prefix if plain text
+        if trimmed.lowercased().hasPrefix("http ") {
+            if let colon = trimmed.firstIndex(of: ":") {
+                let after = trimmed[trimmed.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !after.isEmpty && !after.hasPrefix("{") {
+                    return after
+                }
+            }
+            if trimmed.contains("401") || trimmed.contains("403") {
+                return "Feeder API key wasn't accepted by the cloud hub. Re-pair or verify your API key."
+            }
+            if trimmed.contains("500") || trimmed.contains("502") || trimmed.contains("503") {
+                return "Cloud hub is waking up — please try again in a few seconds."
+            }
+        }
+
+        return trimmed
+    }
+
+    /// Converts backend snake_case trigger codes into clean user-facing labels.
+    nonisolated static func friendlyTriggerLabel(_ rawTrigger: String) -> String {
+        switch rawTrigger.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "bird_perch": return "Feeder Perch"
+        case "manual_check": return "Live Check-In"
+        case "phone_camera": return "iPhone Photo"
+        case "audio_catch": return "Bird Song Catch"
+        case "boot_test": return "Feeder Check-In"
+        case "usb_bench": return "Bench Capture"
+        case "": return "Feeder Capture"
+        default:
+            return rawTrigger
+                .replacingOccurrences(of: "_", with: " ")
+                .capitalized
+        }
+    }
+
     private func checkHTTP(_ resp: URLResponse, data: Data) throws {
         guard let http = resp as? HTTPURLResponse else { return }
         guard (200..<300).contains(http.statusCode) else {
-            let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
-                ?? String(data: data, encoding: .utf8)
-                ?? "HTTP \(http.statusCode)"
-            throw NSError(domain: "AvianLensAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
+            let parsedDetail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
+            let friendly: String
+            if let detail = parsedDetail, !detail.isEmpty {
+                friendly = detail
+            } else if http.statusCode == 401 || http.statusCode == 403 {
+                friendly = "Authorization required — please check your sign-in or feeder key."
+            } else if http.statusCode == 404 {
+                friendly = "That resource could not be found on the hub."
+            } else if http.statusCode >= 500 {
+                friendly = "Service is temporarily unavailable — please try again shortly."
+            } else {
+                friendly = "Request could not be completed (status \(http.statusCode))."
+            }
+            throw NSError(domain: "AvianLensAPI", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: friendly])
         }
     }
 }

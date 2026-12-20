@@ -170,16 +170,18 @@ struct WiFiSetupSheet: View {
                         inputField("Home 2.4 GHz Wi-Fi SSID (case-sensitive)", text: $ssid, palette: p)
                         secureField("Wi-Fi Password", text: $wifiPass, palette: p)
 
-                        Picker("Backend Destination", selection: $useCloudHubMode) {
-                            Text("AvianLens Cloud (Render)").tag(true)
-                            Text("Local Home Hub").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                        .onChange(of: useCloudHubMode) { _, isCloud in
-                            hubURL = isCloud ? LocalNetworkGuard.defaultCloudHubURL : "http://avianlens.local:8000"
-                        }
+                        if AppEnvironment.isDevApp {
+                            Picker("Backend Destination", selection: $useCloudHubMode) {
+                                Text("AvianLens Cloud (Render)").tag(true)
+                                Text("Local Home Hub").tag(false)
+                            }
+                            .pickerStyle(.segmented)
+                            .onChange(of: useCloudHubMode) { _, isCloud in
+                                hubURL = isCloud ? LocalNetworkGuard.defaultCloudHubURL : "http://avianlens.local:8000"
+                            }
 
-                        inputField("Backend URL", text: $hubURL, palette: p)
+                            inputField("Backend URL", text: $hubURL, palette: p)
+                        }
                         inputField("Feeder Friendly Name", text: $displayName, palette: p)
 
                         HStack(spacing: 10) {

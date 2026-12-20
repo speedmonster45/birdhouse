@@ -12,7 +12,7 @@ struct AccountSheet: View {
     @State private var displayName = ""
     @State private var email = ""
     @State private var password = ""
-    #if DEBUG
+    #if DEV_APP
     @State private var showServerConfig = false
     #endif
     @State private var confirmDeleteAccount = false
@@ -260,9 +260,9 @@ struct AccountSheet: View {
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                     }
 
-                    #if DEBUG
-                    // Optional Account Server Setting (Debug-only so Production users cannot break ATS)
-                    DisclosureGroup("Account Server (Prod / Local)", isExpanded: $showServerConfig) {
+                    #if DEV_APP
+                    // Optional Account Server Setting (AvianLensDev ONLY — hidden in Production)
+                    DisclosureGroup("Account Server (Dev / Prod / Local)", isExpanded: $showServerConfig) {
                         VStack(alignment: .leading, spacing: 8) {
                             TextField("https://avianlens-prod.onrender.com", text: $auth.accountServerURL)
                                 .textInputAutocapitalization(.never)

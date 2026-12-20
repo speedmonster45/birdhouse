@@ -5,6 +5,8 @@ struct LifeListView: View {
     @EnvironmentObject var audioService: BirdAudioRecorderService
     @EnvironmentObject var store: AvianLensStore
 
+    @State private var selectedSpeciesSighting: Sighting?
+
     private let badgeColumns = [
         GridItem(.flexible(), spacing: 8),
         GridItem(.flexible(), spacing: 8),
@@ -166,6 +168,22 @@ struct LifeListView: View {
             .padding(14)
         }
         .scrollDisabled(store.tourOpen)
+        .sheet(item: $selectedSpeciesSighting) { item in
+            SightingDetailSheet(sighting: item)
+        }
+    }
+
+    private func bestSighting(for entry: LifeListEntry) -> Sighting? {
+        let matching = store.effectiveSightings.filter {
+            $0.isBird && $0.displaySpecies.caseInsensitiveCompare(entry.species) == .orderedSame
+        }
+        // Prefer latest photo capture (or highest confidence), else latest audio capture
+        if let photo = matching.filter({ $0.mediaType == .photo && !$0.imagePath.isEmpty })
+            .sorted(by: { $0.timestamp > $1.timestamp })
+            .first {
+            return photo
+        }
+        return matching.sorted(by: { $0.timestamp > $1.timestamp }).first
     }
 
     private func lifeListRow(_ entry: LifeListEntry, palette p: SanctuaryPalette) -> some View {
@@ -240,12 +258,22 @@ struct LifeListView: View {
                         .foregroundColor(p.accent)
                 }
             }
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundColor(p.inkSoft.opacity(0.7))
         }
         .padding(11)
         .background(p.surface)
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(p.border, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .shadow(color: p.shadowColor, radius: 8, x: 0, y: 3)
+        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .onTapGesture {
+            if let match = bestSighting(for: entry) {
+                selectedSpeciesSighting = match
+            }
+        }
     }
 
     private struct AchievementItem {

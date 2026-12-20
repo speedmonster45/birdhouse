@@ -160,27 +160,43 @@ struct LiveFeederPreviewSheet: View {
                             }
                         }
 
-                        HStack(spacing: 8) {
-                            TextField("Feeder IP (e.g. 192.168.86.153)", text: $cameraAddress)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .keyboardType(.URL)
-                                .padding(10)
-                                .background(p.bg)
-                                .foregroundColor(p.ink)
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.border, lineWidth: 1))
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                        if !networkGuard.isOnWiFi {
+                            HStack(spacing: 8) {
+                                Image(systemName: "icloud.fill")
+                                    .foregroundColor(Color(hex: 0x38BDF8))
+                                Text("You're on cellular. Your cloud bird feed stays synced anywhere; live video streams when you're on home Wi-Fi.")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(p.inkSoft)
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(p.surfaceAlt)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
 
-                            Button {
-                                saveAndRestartStream()
-                            } label: {
-                                Text("Watch")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 10)
-                                    .background(p.accent)
-                                    .foregroundColor(.white)
+                        if AppEnvironment.isDevApp {
+                            HStack(spacing: 8) {
+                                TextField("Dev Local Camera IP (e.g. 192.168.86.153)", text: $cameraAddress)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .keyboardType(.URL)
+                                    .padding(10)
+                                    .background(p.bg)
+                                    .foregroundColor(p.ink)
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.border, lineWidth: 1))
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                                Button {
+                                    saveAndRestartStream()
+                                } label: {
+                                    Text("Watch")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 10)
+                                        .background(p.accent)
+                                        .foregroundColor(.white)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
                             }
                         }
 
@@ -401,17 +417,17 @@ struct LiveFeederPreviewSheet: View {
                     }
 
                     if let uploadResultText {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("CLASSIFICATION RESULT")
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("CAPTURE RESULT")
                                 .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(p.inkSoft)
+                                .foregroundColor(p.sageInk)
                             Text(uploadResultText)
-                                .font(.system(size: 12, design: .monospaced))
+                                .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundColor(p.ink)
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(p.surface)
+                        .background(p.sageBg)
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(p.border, lineWidth: 1))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
@@ -543,9 +559,10 @@ struct LiveFeederPreviewSheet: View {
         do {
             let url = try LocalNetworkGuard.validateLiveCameraPreviewURL(cameraAddress)
             let responseText = try await api.triggerBenchCameraUpload(cameraURL: url)
-            uploadResultText = responseText
+            let friendly = AvianLensAPI.formatFriendlyUploadReadout(responseText)
+            uploadResultText = friendly
             errorText = nil
-            store.showToast("Captured & classified live frame!")
+            store.showToast(friendly)
             await store.refreshAll()
         } catch {
             errorText = error.localizedDescription

@@ -130,7 +130,7 @@ final class FeatureFlagStore: ObservableObject {
     private static let variantOverridesKey = "avianlens_dev_ab_variants_v1"
     private static let visitorIdKey = "avianlens_ab_visitor_id_v1"
 
-    #if DEBUG
+    #if DEV_APP
     let isDebugAppBuild: Bool = true
     #else
     let isDebugAppBuild: Bool = false
@@ -140,13 +140,10 @@ final class FeatureFlagStore: ObservableObject {
     /// Apple App Review also runs with a `sandboxReceipt`.
     let isTestFlightBuild: Bool = false
 
-    /// Strictly `#if DEBUG` only — guaranteed `false` in all Release / App Store / App Review builds.
+    /// Strictly `#if DEV_APP` only — guaranteed `false` in the Production `AvianLens` scheme,
+    /// TestFlight, and App Store builds. Only the dedicated `AvianLensDev` scheme enables dev tools.
     var isDevOrBetaBuild: Bool {
-        #if DEBUG
-        return true
-        #else
-        return false
-        #endif
+        AppEnvironment.isDevApp
     }
 
     @Published var serverEnv: String = "prod"
@@ -201,7 +198,7 @@ final class FeatureFlagStore: ObservableObject {
             self.visitorId = created
         }
 
-        #if DEBUG
+        #if DEV_APP
         if let saved = UserDefaults.standard.dictionary(forKey: Self.overridesKey) as? [String: Bool] {
             self.devOverrides = saved
         }
@@ -264,7 +261,7 @@ final class FeatureFlagStore: ObservableObject {
             self.sampleShowcaseMode = payload.flags["sample_showcase_mode"] ?? true
             self.controlCenterScanner = payload.flags["control_center_scanner"] ?? true
 
-            #if DEBUG
+            #if DEV_APP
             self.usbSnapBench = payload.flags["usb_snap_bench"] ?? true
             self.devABSwitchboard = payload.flags["dev_ab_switcher"] ?? true
             if payload.isDev {
@@ -388,7 +385,7 @@ final class FeatureFlagStore: ObservableObject {
     }
 
     private func applyOverridesIfDebug() {
-        #if DEBUG
+        #if DEV_APP
         if let v = devOverrides["usb_snap_bench"] { usbSnapBench = v }
         if let v = devOverrides["dev_ab_switchboard"] { devABSwitchboard = v }
         if let v = devOverrides["dev_activity_forecast"] { devActivityForecast = v }

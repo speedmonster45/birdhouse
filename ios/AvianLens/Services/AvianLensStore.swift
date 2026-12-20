@@ -83,14 +83,13 @@ final class AvianLensStore: ObservableObject {
         loadAudioPhotoAttachments()
         initShowcaseState(realCount: totalRealSightingsCount)
 
-        // Periodic refresh every 12 seconds while active, on Wi-Fi, and at least one feeder is paired
+        // Periodic refresh every 12 seconds while active & able to reach paired Cloud (Wi-Fi or Cellular) or LAN hub
         pollTimer = Timer.publish(every: 12, on: .main, in: .common)
             .autoconnect()
             .sink { [weak self] _ in
                 guard let self,
                       self.isAppActive,
-                      self.networkGuard.isOnWiFi,
-                      !self.networkGuard.pairedFeeders.isEmpty else { return }
+                      self.networkGuard.canSyncActiveFeeder else { return }
                 Task { await self.refreshAll(isInitial: false) }
             }
     }
@@ -100,7 +99,7 @@ final class AvianLensStore: ObservableObject {
         isAppActive = active
         if active && wasInactive {
             let needsFlagsSync = lastFlagsSyncDate.map { Date().timeIntervalSince($0) >= Self.flagsSyncCooldownSec } ?? true
-            let canPollHub = networkGuard.isOnWiFi && !networkGuard.pairedFeeders.isEmpty
+            let canPollHub = networkGuard.canSyncActiveFeeder
             if canPollHub || needsFlagsSync {
                 Task { await refreshAll(isInitial: false) }
             }
@@ -201,17 +200,24 @@ final class AvianLensStore: ObservableObject {
 
     var headerSubtitle: String {
         let gatePct = Int(minConfidencePct.rounded())
+        if !networkGuard.isConnected {
+            return "Offline • Song Catching Active"
+        }
         if !networkGuard.isOnWiFi {
-            return "On-the-Go Mode • LAN Remote Locked • Gate ≥ \(gatePct)%"
+            if networkGuard.activeUsesCloudHub {
+                let stateText = hubConnected ? "Cloud Synced" : "Cellular"
+                return "\(stateText) • Viewing Anywhere • Gate ≥ \(gatePct)%"
+            }
+            return "Cellular • On-the-Go Birding • Gate ≥ \(gatePct)%"
         }
         if hubConnected && feederStatus.lastSeen > 0 {
             let stateText = feederStatus.online ? "Connected" : "Idle"
             return "\(stateText) • v\(feederStatus.fwVersion) • Gate ≥ \(gatePct)%"
         }
         if let active = networkGuard.activeFeeder {
-            return "\(active.displayName) • Local Wi-Fi • Gate ≥ \(gatePct)%"
+            return "\(active.displayName) • Gate ≥ \(gatePct)%"
         }
-        return "Local Wi-Fi Ready • Gate ≥ \(gatePct)%"
+        return "Ready • Gate ≥ \(gatePct)%"
     }
 
     // MARK: - Refresh & Sync

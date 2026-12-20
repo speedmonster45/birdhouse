@@ -2,7 +2,7 @@
 
 > **Auto-generated** by `python3 scripts/ticket_board.py`. Do not hand-edit this file in parallel lanes; edit your individual `tickets/T-XXX.md` file instead.
 
-**Summary:** 23 total tickets — `done`: 19, `in_progress`: 1, `todo`: 3
+**Summary:** 24 total tickets — `done`: 20, `in_progress`: 1, `todo`: 3
 
 See [CONCURRENCY_PROTOCOL.md](CONCURRENCY_PROTOCOL.md) for git worktree & file-isolation rules.
 
@@ -58,3 +58,4 @@ See [CONCURRENCY_PROTOCOL.md](CONCURRENCY_PROTOCOL.md) for git worktree & file-i
 |---|---|---|---|---|---|
 | [T-022](T-022.md) | **P1** | `done` | B + D (ESP32 Firmware + iOS App) | 1-Tap Wi-Fi Auto-Discovery (mDNS), Passive BLE Detection & Live Feeder Feed | [T-021] |
 | [T-023](T-023.md) | **P1** | `done` | D (iOS App — Release 1.6.0) | v1.6.0 Home Screen Inline Live Feed, Favorite Camera Priority & Camera Icon Hone-In | [T-022] |
+| [T-024](T-024.md) | **P0** | `done` | A + D (Backend ML + iOS v1.6.0) | Clean HTTP Readouts, Cellular Anywhere Sync, Clickable Species Details, 3-Tier Classifier & Dev/Prod Split | [T-023] |

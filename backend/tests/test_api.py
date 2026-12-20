@@ -293,6 +293,21 @@ def test_push_test_requires_auth_and_uses_valid_sample_thumb(client: TestClient,
 
 
 def test_unauthenticated_destructive_routes_rejected(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    from app.classifier import ClassificationOutput, compute_dhash_and_thumbnail
+
+    monkeypatch.setattr(
+        main_mod.classifier,
+        "predict",
+        lambda img_bytes, img_path, thumb_path, country="USA", admin1="NC": ClassificationOutput(
+            taxon_class="aves",
+            is_bird=True,
+            top_species="Blue Jay",
+            confidence=0.95,
+            top3=[{"species": "Blue Jay", "confidence": 0.95}],
+            bbox_norm=None,
+            dhash_hex=compute_dhash_and_thumbnail(img_bytes, thumb_path, None),
+        ),
+    )
     # Create a sighting first via authorized ingest
     r_ing = client.post(
         "/api/v1/ingest",
@@ -402,7 +417,22 @@ def test_low_confidence_below_85_rejected(client: TestClient):
     assert body["threshold"] >= 0.85
 
 
-def test_full_sighting_and_correction_flow(client: TestClient):
+def test_full_sighting_and_correction_flow(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    from app.classifier import ClassificationOutput, compute_dhash_and_thumbnail
+
+    def _fake_predict(img_bytes, img_path, thumb_path, country="USA", admin1="NC"):
+        dhash = compute_dhash_and_thumbnail(img_bytes, thumb_path, None)
+        return ClassificationOutput(
+            taxon_class="aves",
+            is_bird=True,
+            top_species="American Goldfinch",
+            confidence=0.94,
+            top3=[{"species": "American Goldfinch", "confidence": 0.94}],
+            bbox_norm=None,
+            dhash_hex=dhash,
+        )
+
+    monkeypatch.setattr(main_mod.classifier, "predict", _fake_predict)
     headers = {
         "X-Api-Key": API_KEY,
         "X-Device-Id": "test-feeder",
@@ -416,6 +446,8 @@ def test_full_sighting_and_correction_flow(client: TestClient):
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
+    assert body["accepted"] is True
+    assert "94%" in body["summary"]
     sid = body["sighting_id"]
 
     # Correct species ID (authorized with X-Api-Key)
@@ -726,3 +758,129 @@ def test_apns_jwt_caching_and_client_reuse(monkeypatch: pytest.MonkeyPatch):
     c1 = push_mod._get_apns_client()
     c2 = push_mod._get_apns_client()
     assert c1 is c2
+
+
+def test_three_tier_classifier_decision_92_auto_pass_and_85_interpose():
+    from app.classifier import BirdLLMAnalysis, ClassificationOutput, evaluate_bird_decision
+
+    # 1. >= 92% high-confidence bird passes directly
+    cls_high = ClassificationOutput(
+        taxon_class="aves",
+        is_bird=True,
+        top_species="Northern Cardinal",
+        confidence=0.94,
+        top3=[{"species": "Northern Cardinal", "confidence": 0.94}],
+        bbox_norm=None,
+        dhash_hex="0" * 16,
+    )
+    llm_ok = BirdLLMAnalysis(
+        is_bird=True,
+        verified_species="Northern Cardinal",
+        plumage_notes="Crimson male",
+        behavior="Perching",
+        field_note="Bright male cardinal.",
+        seed_tray_low=False,
+    )
+    d1 = evaluate_bird_decision(cls_high, llm_ok, min_conf=0.85, auto_pass_conf=0.92)
+    assert d1["accepted"] is True
+    assert d1["status"] == "ok"
+    assert d1["interposed"] is False
+    assert "Northern Cardinal (94% match)" in d1["summary"]
+
+    # 2. Human / non-bird photo misclassified by base model as Mourning Dove -> REJECTED cleanly
+    cls_human = ClassificationOutput(
+        taxon_class="aves",
+        is_bird=True,
+        top_species="Mourning Dove",
+        confidence=0.79,
+        top3=[{"species": "Mourning Dove", "confidence": 0.79}],
+        bbox_norm=None,
+        dhash_hex="0" * 16,
+        suspected_non_bird=True,
+        non_bird_reason="possible person or hand in frame",
+    )
+    llm_no_gemini = BirdLLMAnalysis(
+        is_bird=False,
+        verified_species="Mourning Dove",
+        plumage_notes="",
+        behavior="",
+        field_note="",
+        seed_tray_low=False,
+        rejection_reason="human face detected",
+    )
+    d2 = evaluate_bird_decision(cls_human, llm_no_gemini, min_conf=0.85, auto_pass_conf=0.92)
+    assert d2["accepted"] is False
+    assert d2["status"] == "rejected_non_bird"
+    assert "No bird confirmed" in d2["summary"]
+
+    # 3. Borderline < 85% rescued ONLY when interposing verifier confirms real bird >= 85% with definition
+    cls_border = ClassificationOutput(
+        taxon_class="aves",
+        is_bird=True,
+        top_species="Carolina Wren",
+        confidence=0.78,
+        top3=[{"species": "Carolina Wren", "confidence": 0.78}],
+        bbox_norm=None,
+        dhash_hex="0" * 16,
+    )
+    llm_rescue = BirdLLMAnalysis(
+        is_bird=True,
+        verified_species="Carolina Wren",
+        plumage_notes="Warm rufous brown with bold white supercilium",
+        behavior="Inspecting perch",
+        field_note="Loud teakettle singer.",
+        seed_tray_low=False,
+        verified_confidence=0.88,
+        species_definition="Small rust-brown songbird with a crisp white eyebrow stripe and cocked tail.",
+    )
+    d3 = evaluate_bird_decision(cls_border, llm_rescue, min_conf=0.85, auto_pass_conf=0.92)
+    assert d3["accepted"] is True
+    assert d3["interposed"] is True
+    assert "white eyebrow stripe" in d3["summary"]
+
+    # 4. < 85% without interposing rescue -> rejected_low_confidence
+    llm_unverified = BirdLLMAnalysis(
+        is_bird=True,
+        verified_species="Carolina Wren",
+        plumage_notes="",
+        behavior="",
+        field_note="",
+        seed_tray_low=False,
+        verified_confidence=0.0,
+    )
+    d4 = evaluate_bird_decision(cls_border, llm_unverified, min_conf=0.85, auto_pass_conf=0.92)
+    assert d4["accepted"] is False
+    assert d4["status"] == "rejected_low_confidence"
+    assert "below the 85% gate" in d4["summary"]
+
+
+def test_manual_check_still_rejects_non_bird_instead_of_saving_mourning_dove(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    from app.classifier import ClassificationOutput, compute_dhash_and_thumbnail
+
+    def _fake_human_as_dove(img_bytes, img_path, thumb_path, country="USA", admin1="NC"):
+        dhash = compute_dhash_and_thumbnail(img_bytes, thumb_path, None)
+        return ClassificationOutput(
+            taxon_class="aves",
+            is_bird=True,
+            top_species="Mourning Dove",
+            confidence=0.81,
+            top3=[{"species": "Mourning Dove", "confidence": 0.81}],
+            bbox_norm=None,
+            dhash_hex=dhash,
+            suspected_non_bird=True,
+            non_bird_reason="possible person or hand in frame",
+        )
+
+    monkeypatch.setattr(main_mod.classifier, "predict", _fake_human_as_dove)
+    r = client.post(
+        "/api/v1/ingest",
+        content=_make_dummy_jpeg(),
+        headers={"X-Api-Key": API_KEY, "X-Device-Id": "test-feeder", "X-Trigger": "manual_check"},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["accepted"] is False
+    assert body["status"] == "rejected_non_bird"
+    assert "No bird confirmed" in body["summary"]
