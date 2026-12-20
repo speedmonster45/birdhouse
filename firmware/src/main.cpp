@@ -14,6 +14,7 @@
 #include <esp_ota_ops.h>
 #include <esp_task_wdt.h>
 #include <driver/gpio.h>
+#include <driver/rtc_io.h>
 #include <mbedtls/sha256.h>
 #include <sys/time.h>
 #include <stdarg.h>
@@ -507,6 +508,12 @@ void goToDeepSleep(uint32_t sleepSec) {
     //    - EXT0: Magnetic Reed Switch pulled LOW (wakes anytime for BLE pairing)
     //    - EXT1: AM312 PIR rising HIGH (only when PIR is currently LOW)
     //    - TIMER: Periodic heartbeat / remote snapshot / OTA poll
+    // Keep RTC pulls deterministic in deep sleep so bare/unwired boards never sleep-cycle
+    rtc_gpio_pullup_en(PIN_REED_PAIR);
+    rtc_gpio_pulldown_dis(PIN_REED_PAIR);
+    rtc_gpio_pulldown_en(PIN_PIR_WAKE);
+    rtc_gpio_pullup_dis(PIN_PIR_WAKE);
+
     esp_sleep_enable_ext0_wakeup(PIN_REED_PAIR, 0);
     uint32_t actualSleepSec = sleepSec;
     if (pirClear) {
@@ -622,8 +629,41 @@ void runBleProvisioningMode() {
     gProvisionReplyStream = nullptr;
     portEXIT_CRITICAL(&gBleMux);
 
+    // 0. Scan visible 2.4 GHz Wi-Fi networks (confirms u.FL antenna & populates tap-to-fill list)
+    // NOTE: Must use WiFi.disconnect(false) (keep STA radio ON; true powers Wi-Fi off and stalls scan!)
+    WiFi.mode(WIFI_STA);
+    WiFi.disconnect(false);
+    delay(150);
+    esp_task_wdt_reset();
+    int nNets = WiFi.scanNetworks(false, false, false, 200);
+    esp_task_wdt_reset();
+    logPrintf("[WIFI SCAN] Found %d visible 2.4 GHz network(s):\n", nNets);
+    String scanChips = "";
+    String seenSsids = "|";
+    int shown = 0;
+    for (int i = 0; i < nNets && shown < 10; i++) {
+        String s = WiFi.SSID(i);
+        if (s.length() == 0) continue;
+        String token = "|" + s + "|";
+        if (seenSsids.indexOf(token) >= 0) continue; // Deduplicate mesh APs
+        seenSsids += s + "|";
+        logPrintf("  - \"%s\" (RSSI %d dBm, ch %d)\n", s.c_str(), WiFi.RSSI(i), WiFi.channel(i));
+        String esc = s;
+        esc.replace("&", "&amp;");
+        esc.replace("<", "&lt;");
+        esc.replace(">", "&gt;");
+        esc.replace("'", "&#39;");
+        esc.replace("\"", "&quot;");
+        scanChips += "<button type='button' class='chip' onclick=\"document.getElementById('ssid').value=this.dataset.ssid\" data-ssid='" + esc + "'>" + esc + " (" + String(WiFi.RSSI(i)) + " dBm)</button>";
+        shown++;
+    }
+    WiFi.scanDelete();
+
     // 1. Start SoftAP Captive Portal immediately (instant iPhone Safari onboarding)
+    // CRITICAL: ESP32-S3 Wi-Fi/BLE coexistence (coex_core_enable) ABORTS if WiFi.setSleep(false)
+    // was called earlier (e.g. in connectWiFiFast()). Must re-enable modem sleep before NimBLE init!
     WiFi.mode(WIFI_AP_STA);
+    WiFi.setSleep(true);
     WiFi.softAP(apSsid.c_str(), BLE_POP_PIN);
     delay(150);
 
@@ -637,13 +677,16 @@ void runBleProvisioningMode() {
         "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
         "<title>AvianLens Setup</title><style>body{font-family:-apple-system,sans-serif;max-width:420px;margin:24px auto;padding:14px;background:#F5F5F0}"
         ".card{background:#fff;padding:18px;border-radius:12px}input,button{width:100%;padding:11px;margin:8px 0;box-sizing:border-box;border-radius:8px;border:1px solid #ccc}"
-        "button{background:#D95D39;color:#fff;border:0;font-weight:700;font-size:15px}</style></head>"
-        "<body><div class='card'><h2>AvianLens S3 Wi-Fi Setup</h2><form method='POST' action='/save'>"
-        "<input name='ssid' placeholder='Home 2.4 GHz Wi-Fi SSID' required>"
-        "<input name='pass' type='password' placeholder='Wi-Fi Password'>"
-        "<input name='api_url' placeholder='Backend URL (https://avianlens-prod.onrender.com)' required>"
-        "<input name='api_key' placeholder='API Key' value='dev-feeder-key'>"
-        "<input name='device_id' placeholder='Feeder ID' value='" + defaultDevId + "'>"
+        "button{background:#D95D39;color:#fff;border:0;font-weight:700;font-size:15px}"
+        ".chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}.chip{width:auto;padding:6px 10px;margin:0;font-size:12px;background:#eef2f0;color:#16302B;border:1px solid #cbd5d0;font-weight:600}</style></head>"
+        "<body><div class='card'><h2>AvianLens S3 Wi-Fi Setup</h2>"
+        + (scanChips.length() > 0 ? "<p style='font-size:12px;color:#555;margin:4px 0'>Tap a 2.4 GHz network:</p><div class='chips'>" + scanChips + "</div>" : "<p style='font-size:12px;color:#b44'>No 2.4 GHz networks detected — check u.FL antenna snap!</p>") +
+        "<form method='POST' action='/save'>"
+        "<input id='ssid' name='ssid' autocapitalize='none' autocorrect='off' spellcheck='false' placeholder='Home 2.4 GHz Wi-Fi SSID' required>"
+        "<input name='pass' type='password' autocapitalize='none' autocorrect='off' placeholder='Wi-Fi Password'>"
+        "<input name='api_url' type='url' autocapitalize='none' autocorrect='off' spellcheck='false' placeholder='Backend URL (https://avianlens-prod.onrender.com)' value='https://avianlens-prod.onrender.com' required>"
+        "<input name='api_key' autocapitalize='none' autocorrect='off' spellcheck='false' placeholder='Feeder API Key' required>"
+        "<input name='device_id' autocapitalize='none' autocorrect='off' spellcheck='false' placeholder='Feeder ID' value='" + defaultDevId + "'>"
         "<button type='submit'>Save & Connect Feeder</button></form></div></body></html>";
 
     server.on("/", HTTP_GET, [&]() { server.send(200, "text/html", htmlForm); });
@@ -704,7 +747,11 @@ void runBleProvisioningMode() {
     pAdv->start();
 
     unsigned long startMs = millis();
+#ifdef BENCH_CAM_ONLY
+    while (!provisioned) {
+#else
     while (!provisioned && millis() - startMs < BLE_PROVISION_TIMEOUT) {
+#endif
         esp_task_wdt_reset();
         dns.processNextRequest();
         server.handleClient();
@@ -815,7 +862,14 @@ bool connectWiFiFast() {
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);
 
-    for (int attempt = 0; attempt < MAX_WIFI_RETRIES; attempt++) {
+#ifdef BENCH_CAM_ONLY
+    const int maxRetries = 1;
+#else
+    const int maxRetries = MAX_WIFI_RETRIES;
+#endif
+    for (int attempt = 0; attempt < maxRetries; attempt++) {
+        logPrintf("[WIFI] Connecting to SSID=\"%s\" (attempt %d/%d)...\n",
+                  cfgSsid.c_str(), attempt + 1, maxRetries);
         if (attempt == 0 && rtcHasWifiCache && rtcCachedChannel > 0) {
             WiFi.begin(cfgSsid.c_str(), cfgPass.c_str(), rtcCachedChannel, rtcCachedBssid, true);
         } else {
@@ -1332,8 +1386,10 @@ void setup() {
     esp_task_wdt_add(NULL);
 
     gpio_hold_dis(PIN_SENS_PWR_EN);
+    rtc_gpio_deinit(PIN_REED_PAIR);
+    rtc_gpio_deinit(PIN_PIR_WAKE);
     pinMode(PIN_REED_PAIR, INPUT_PULLUP);
-    pinMode(PIN_PIR_WAKE, INPUT);
+    pinMode(PIN_PIR_WAKE, INPUT_PULLDOWN);
 
     // Brief boot-window serial check for PING / PROV:<json> / SNAP_USB (T-020)
     unsigned long serialWinStart = millis();

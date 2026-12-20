@@ -9,9 +9,11 @@ using namespace avianlens;
 int main() {
     // 1. URL normalization & validation
     assert(normalizeApiUrl("  https://avianlens-prod.onrender.com///  ") == "https://avianlens-prod.onrender.com");
-    assert(normalizeApiUrl("http://192.168.1.50:8000/") == "http://192.168.1.50:8000");
+    assert(normalizeApiUrl("Https://avianlens-prod.onrender.com/") == "https://avianlens-prod.onrender.com");
+    assert(normalizeApiUrl("HTTP://192.168.1.50:8000/") == "http://192.168.1.50:8000");
     assert(isValidHttpUrl("https://avianlens-prod.onrender.com"));
-    assert(isValidHttpUrl("http://192.168.1.50:8000"));
+    assert(isValidHttpUrl("Https://avianlens-prod.onrender.com"));
+    assert(isValidHttpUrl("HTTP://192.168.1.50:8000"));
     assert(!isValidHttpUrl(""));
     assert(!isValidHttpUrl("ftp://example.com"));
     assert(!isValidHttpUrl("https://"));

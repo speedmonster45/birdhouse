@@ -29,6 +29,11 @@ inline std::string toLowerAscii(std::string s) {
 
 inline std::string normalizeApiUrl(const std::string& raw) {
     std::string out = trimWhitespace(raw);
+    size_t sep = out.find("://");
+    if (sep != std::string::npos && sep > 0) {
+        std::string scheme = toLowerAscii(out.substr(0, sep));
+        out = scheme + out.substr(sep);
+    }
     while (!out.empty() && out.back() == '/') {
         out.pop_back();
     }
@@ -36,7 +41,7 @@ inline std::string normalizeApiUrl(const std::string& raw) {
 }
 
 inline bool isValidHttpUrl(const std::string& raw) {
-    std::string url = trimWhitespace(raw);
+    std::string url = normalizeApiUrl(raw);
     size_t schemeEnd = 0;
     if (url.rfind("https://", 0) == 0) {
         schemeEnd = 8;

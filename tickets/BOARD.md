@@ -2,7 +2,7 @@
 
 > **Auto-generated** by `python3 scripts/ticket_board.py`. Do not hand-edit this file in parallel lanes; edit your individual `tickets/T-XXX.md` file instead.
 
-**Summary:** 20 total tickets — `done`: 15, `in_progress`: 1, `todo`: 4
+**Summary:** 20 total tickets — `done`: 16, `in_progress`: 1, `todo`: 3
 
 See [CONCURRENCY_PROTOCOL.md](CONCURRENCY_PROTOCOL.md) for git worktree & file-isolation rules.
 
@@ -35,13 +35,13 @@ See [CONCURRENCY_PROTOCOL.md](CONCURRENCY_PROTOCOL.md) for git worktree & file-i
 | ID | Pri | Status | Lane | Title | Depends On |
 |---|---|---|---|---|---|
 | [T-014](T-014.md) | **P0** | `done` | Sequential (Integrator) | Merge Wave 1 Lanes, Update project.yml (PrivacyInfo + XCTest Target), Regen Xcode Project & Build | T-005, T-008, T-010, T-012, T-013 |
-| [T-015](T-015.md) | **P0** | `in_progress` | Sequential (Integrator) | End-to-End Automated Verification Suite & Live Render Deployment Smoke Test | T-014 |
+| [T-015](T-015.md) | **P0** | `done` | Sequential (Integrator) | End-to-End Automated Verification Suite & Live Render Deployment Smoke Test | T-014 |
 
 ## Wave 3 (Hardware & App Store Release)
 
 | ID | Pri | Status | Lane | Title | Depends On |
 |---|---|---|---|---|---|
-| [T-016](T-016.md) | **P0** | `todo` | Hardware Bench (User + Agent) | Physical ESP32-S3 Bench Verification (BLE/SoftAP + HTTPS Ingest + Heartbeat + Deep Sleep) | T-015 |
+| [T-016](T-016.md) | **P0** | `in_progress` | Hardware Bench (User + Agent) | Physical ESP32-S3 Bench Verification (BLE/SoftAP + HTTPS Ingest + Heartbeat + Deep Sleep) | T-015 |
 | [T-017](T-017.md) | **P0** | `todo` | App Store Release (User + Agent) | Physical iPhone Walkthrough, App Review Screen Recording, TestFlight Archive & App Store Submission | T-015 |
 
 ## Backlog (Post-Launch)
