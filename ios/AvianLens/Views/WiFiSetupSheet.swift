@@ -32,7 +32,7 @@ struct WiFiSetupSheet: View {
                                 .font(SanctuaryFont.serif(18, weight: .bold))
                                 .foregroundColor(.white)
                         }
-                        Text("1. Snap on the 2.4 GHz u.FL antenna.\n2. Hold a magnet against the feeder's rear door for 3 seconds.\n3. Enter your home 2.4 GHz Wi-Fi and local hub URL below.")
+                        Text("1. Snap on the 2.4 GHz u.FL antenna.\n2. If the feeder already has Wi-Fi saved, hold a magnet on the reed switch for 3 seconds to reset Wi-Fi.\n3. Enter your home 2.4 GHz Wi-Fi and backend settings below.")
                             .font(.system(size: 12.5))
                             .foregroundColor(Color(hex: 0xB8CEC8))
                             .lineSpacing(3)
@@ -212,7 +212,8 @@ struct WiFiSetupSheet: View {
                                     displayName: displayName,
                                     hubURL: sent.apiUrl,
                                     apiKey: sent.apiKey,
-                                    networkLabel: "Home Wi-Fi (\(sent.ssid))"
+                                    networkLabel: "Home Wi-Fi (\(sent.ssid))",
+                                    verifiedLocalIP: ip
                                 )
                                 store.showToast("Paired \(sent.deviceId) on \(sent.ssid) (\(ip))!")
                                 Task { await store.refreshAll() }
@@ -297,6 +298,8 @@ struct WiFiSetupSheet: View {
                 }
                 if !networkGuard.activeApiKey.isEmpty {
                     apiKey = networkGuard.activeApiKey
+                } else if AppEnvironment.isDevApp && apiKey.isEmpty {
+                    apiKey = "dev-feeder-key"
                 }
                 if let active = networkGuard.activeFeeder {
                     displayName = active.displayName

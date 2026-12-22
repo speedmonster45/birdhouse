@@ -34,7 +34,9 @@ final class LocalNetworkGuard: ObservableObject {
         "avianlens-prod.onrender.com",
         "avianlens-dev.onrender.com"
     ]
-    nonisolated static let defaultCloudHubURL = "https://avianlens-prod.onrender.com"
+    nonisolated static var defaultCloudHubURL: String {
+        AppEnvironment.defaultCloudURL
+    }
 
     @Published private(set) var isOnWiFi: Bool = false
     @Published private(set) var isConnected: Bool = false
@@ -344,7 +346,8 @@ final class LocalNetworkGuard: ObservableObject {
         displayName: String,
         hubURL: String,
         apiKey: String,
-        networkLabel: String = "Home Wi-Fi"
+        networkLabel: String = "Home Wi-Fi",
+        verifiedLocalIP: String? = nil
     ) throws {
         let validURL = try Self.validateFeederHubURL(hubURL)
         let cleanDevId = deviceId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -361,12 +364,21 @@ final class LocalNetworkGuard: ObservableObject {
         let effectiveLabel = Self.isOfficialAvianLensCloudURL(validURL.absoluteString)
             ? "AvianLens Cloud (HTTPS)"
             : networkLabel
+        let explicitLocal = verifiedLocalIP?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedLocalIP: String?
+        if let explicitLocal, Self.isLocalNetworkHost(explicitLocal) {
+            resolvedLocalIP = explicitLocal
+        } else if Self.isLocalNetworkHost(validURL.host ?? "") {
+            resolvedLocalIP = validURL.host
+        } else {
+            resolvedLocalIP = nil
+        }
         let entry = PairedFeeder(
             deviceId: cleanDevId,
             displayName: cleanName,
             hubURL: validURL.absoluteString,
             pairedAt: Date(),
-            lastVerifiedLocalIP: Self.isLocalNetworkHost(validURL.host ?? "") ? validURL.host : nil,
+            lastVerifiedLocalIP: resolvedLocalIP,
             networkLabel: effectiveLabel,
             isFavorite: existingFavorite
         )

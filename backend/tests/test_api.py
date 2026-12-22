@@ -665,6 +665,36 @@ def test_ota_battery_guard_and_variant_matching(tmp_path: Path, monkeypatch: pyt
     )
     assert _resolve_ota_url("1.2.0-xmas", "http://avianlens.local:8000", battery_mv=4100) is None
 
+    # Dev feeders ONLY pull -dev binaries (never accidentally pull prod sleep firmware)
+    assert _resolve_ota_url("1.0.1-dev", "https://avianlens-dev.onrender.com", battery_mv=0) is None
+    (tmp_path / "avianlens-1.2.0-dev.bin").write_bytes(b"fake-bin-dev")
+    assert (
+        _resolve_ota_url("1.0.1-dev", "https://avianlens-dev.onrender.com", battery_mv=40)
+        == "https://avianlens-dev.onrender.com/api/v1/ota/avianlens-1.2.0-dev.bin"
+    )
+    assert _resolve_ota_url("1.2.0-dev", "https://avianlens-dev.onrender.com", battery_mv=0) is None
+
+    # Prerelease Dev tag matching (e.g. fw-v1.0.2-dev.1 -> FW_VERSION_FULL = 1.0.2-dev.1-dev)
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"version": "1.0.2-dev.1", "min_battery_mv": 3800}),
+        encoding="utf-8",
+    )
+    (tmp_path / "avianlens-1.0.2-dev.1-dev.bin").write_bytes(b"fake-bin-dev-pre")
+    (tmp_path / "avianlens-1.0.2-dev.1-prod.bin").write_bytes(b"fake-bin-prod-pre")
+    assert (
+        _resolve_ota_url("1.0.1-dev", "https://avianlens-dev.onrender.com", battery_mv=0)
+        == "https://avianlens-dev.onrender.com/api/v1/ota/avianlens-1.0.2-dev.1-dev.bin"
+    )
+    assert _resolve_ota_url("1.0.2-dev.1-dev", "https://avianlens-dev.onrender.com", battery_mv=0) is None
+    assert (
+        _resolve_ota_url("1.0.2-dev.10-dev", "https://avianlens-dev.onrender.com", battery_mv=0)
+        == "https://avianlens-dev.onrender.com/api/v1/ota/avianlens-1.0.2-dev.1-dev.bin"
+    )
+    assert (
+        _resolve_ota_url("1.0.1-prod", "https://avianlens-prod.onrender.com", battery_mv=4100)
+        == "https://avianlens-prod.onrender.com/api/v1/ota/avianlens-1.0.2-dev.1-prod.bin"
+    )
+
 
 def test_usb_snap_blocked_in_prod_and_returns_clean_json_in_dev(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(main_mod, "get_flag", lambda key, surface="web": False if key == "usb_snap_bench" else True)
@@ -884,3 +914,45 @@ def test_manual_check_still_rejects_non_bird_instead_of_saving_mourning_dove(
     assert body["accepted"] is False
     assert body["status"] == "rejected_non_bird"
     assert "No bird confirmed" in body["summary"]
+
+
+def test_latest_feeder_frame_and_active_feeder_auto_discovery(client: TestClient):
+    # Before any feeder checks in, /feeder/active gracefully returns offline fallback
+    empty = client.get("/api/v1/feeder/active")
+    assert empty.status_code == 200
+    assert empty.json()["online"] is False
+    assert empty.json()["has_latest_frame"] is False
+
+    # Ingest a non-bird indoor frame under a MAC-derived device ID (rejected by 85% bird gate)
+    jpg = _make_dummy_jpeg(color=(40, 140, 200))
+    r = client.post(
+        "/api/v1/ingest",
+        content=jpg,
+        headers={
+            "X-Api-Key": API_KEY,
+            "X-Device-Id": "feeder-4480",
+            "X-Trigger": "boot_test",
+            "X-Battery-Mv": "3980",
+            "X-Rssi": "-58",
+            "X-Fw-Version": "1.0.0",
+        },
+    )
+    assert r.status_code == 200
+    assert r.json()["accepted"] is False
+
+    # Even though rejected as a bird sighting, latest camera frame MUST still be preserved!
+    active = client.get("/api/v1/feeder/active")
+    assert active.status_code == 200
+    act = active.json()
+    assert act["device_id"] == "feeder-4480"
+    assert act["online"] is True
+    assert act["has_latest_frame"] is True
+    assert act["latest_image_url"] == "/api/v1/feeder/latest/feeder-4480.jpg"
+
+    img_dev = client.get("/api/v1/feeder/latest/feeder-4480.jpg")
+    assert img_dev.status_code == 200
+    assert img_dev.content == jpg
+
+    img_any = client.get("/api/v1/feeder/latest.jpg")
+    assert img_any.status_code == 200
+    assert img_any.content == jpg

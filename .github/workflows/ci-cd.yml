@@ -53,11 +53,18 @@ jobs:
           python-version: "3.11"
       - name: Install PlatformIO CLI
         run: pip install --no-cache-dir platformio
-      - name: Compile ESP32-S3 production & demo targets
+      - name: Run firmware logic unit tests
         working-directory: firmware
         run: |
-          pio run -e christmas_demo
+          g++ -std=c++17 test/test_logic.cpp -o /tmp/test_logic
+          /tmp/test_logic
+      - name: Compile ESP32-S3 Dev, Prod, and Sensor targets
+        working-directory: firmware
+        run: |
           pio run -e seeed_xiao_esp32s3
+          pio run -e seeed_xiao_esp32s3_prod
+          pio run -e seeed_xiao_esp32s3_vl53l0x
+          pio run -e sensor_test
 
   # 4. Auto-Deploy to DEV / STAGING (on push to `dev` after ALL CI checks pass)
   deploy-dev:

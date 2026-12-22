@@ -146,16 +146,25 @@ struct HomeLiveFeedCard: View {
                     .fill(Color(hex: 0x0E1B18))
                     .frame(height: 215)
 
-                if !networkGuard.isOnWiFi, let latest = latestCloudPhotoSighting {
-                    SightingPhotoView(imagePath: latest.imagePath, hubURL: networkGuard.activeHubURL)
+                if let img = currentImage, networkGuard.isOnWiFi {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
                         .frame(height: 215)
                         .frame(maxWidth: .infinity)
                         .clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 14))
-                } else if let img = currentImage {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFill()
+                } else if store.feederStatus.hasLatestFrame, !store.feederStatus.latestImageUrl.isEmpty {
+                    SightingPhotoView(
+                        imagePath: "\(store.feederStatus.latestImageUrl)?t=\(Int(store.feederStatus.lastSeen))",
+                        hubURL: networkGuard.activeHubURL
+                    )
+                        .frame(height: 215)
+                        .frame(maxWidth: .infinity)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                } else if !networkGuard.isOnWiFi, let latest = latestCloudPhotoSighting {
+                    SightingPhotoView(imagePath: latest.imagePath, hubURL: networkGuard.activeHubURL)
                         .frame(height: 215)
                         .frame(maxWidth: .infinity)
                         .clipped()

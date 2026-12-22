@@ -48,6 +48,10 @@ services:
         sync: false
       - key: FEEDER_API_KEY
         generateValue: true
+      - key: GITHUB_REPO
+        value: speedmonster45/birdhouse
+      - key: AUTO_SYNC_OTA_ON_BOOT
+        value: "true"
 
   - type: web
     name: avianlens-dev
@@ -80,3 +84,9 @@ services:
         sync: false
       - key: FEEDER_API_KEY
         value: dev-feeder-key
+      - key: ALLOW_WAN_REMOTE_CONTROL
+        value: "true"
+      - key: GITHUB_REPO
+        value: speedmonster45/birdhouse
+      - key: AUTO_SYNC_OTA_ON_BOOT
+        value: "true"

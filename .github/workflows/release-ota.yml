@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "fw-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Firmware version (e.g. 1.0.2-dev.1 for Dev prerelease, or 1.1.0 for Prod)"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -18,46 +24,86 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Determine OTA version & channel (dev prerelease vs prod stable)
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW_VER="${{ inputs.version }}"
+            TAG="fw-v${RAW_VER}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            RAW_VER="${TAG#fw-v}"
+          fi
+          IS_PRERELEASE="false"
+          if [[ "$RAW_VER" == *"dev"* || "$RAW_VER" == *"rc"* || "$RAW_VER" == *"beta"* || "$RAW_VER" == *"alpha"* ]]; then
+            IS_PRERELEASE="true"
+          fi
+          # Strip trailing -dev suffix from fw-v1.1.0-dev so FW_VERSION_FULL is "1.1.0-dev" (not "1.1.0-dev-dev")
+          VERSION="${RAW_VER%-dev}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Building OTA version=${VERSION} tag=${TAG} prerelease=${IS_PRERELEASE}"
+
+      - name: Run firmware C++ logic tests
+        working-directory: firmware
+        run: |
+          g++ -std=c++17 test/test_logic.cpp -o /tmp/test_logic
+          /tmp/test_logic
+
       - name: Install PlatformIO CLI
         run: pip install --no-cache-dir platformio
 
-      - name: Compile all ESP32-S3 firmware variants
+      - name: Compile all ESP32-S3 OTA firmware variants (injecting exact FW_VERSION)
         working-directory: firmware
+        env:
+          PLATFORMIO_BUILD_FLAGS: '-DFW_VERSION=\"${{ steps.meta.outputs.version }}\"'
         run: |
           pio run -e seeed_xiao_esp32s3
+          pio run -e seeed_xiao_esp32s3_prod
           pio run -e seeed_xiao_esp32s3_vl53l0x
-          pio run -e christmas_demo
 
       - name: Package OTA binaries and SHA-256 manifest
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#fw-v}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          CHANNEL="prod"
+          if [ "${{ steps.meta.outputs.prerelease }}" = "true" ]; then
+            CHANNEL="dev"
+          fi
           mkdir -p release_assets
-          cp firmware/.pio/build/seeed_xiao_esp32s3/firmware.bin "release_assets/avianlens-${VERSION}-vl53l1x.bin"
+          cp firmware/.pio/build/seeed_xiao_esp32s3/firmware.bin "release_assets/avianlens-${VERSION}-dev.bin"
+          cp firmware/.pio/build/seeed_xiao_esp32s3_prod/firmware.bin "release_assets/avianlens-${VERSION}-prod.bin"
           cp firmware/.pio/build/seeed_xiao_esp32s3_vl53l0x/firmware.bin "release_assets/avianlens-${VERSION}-vl53l0x.bin"
-          cp firmware/.pio/build/christmas_demo/firmware.bin "release_assets/avianlens-${VERSION}-xmas.bin"
 
-          SHA_L1X=$(sha256sum "release_assets/avianlens-${VERSION}-vl53l1x.bin" | awk '{print $1}')
+          SHA_DEV=$(sha256sum "release_assets/avianlens-${VERSION}-dev.bin" | awk '{print $1}')
+          SHA_PROD=$(sha256sum "release_assets/avianlens-${VERSION}-prod.bin" | awk '{print $1}')
           SHA_L0X=$(sha256sum "release_assets/avianlens-${VERSION}-vl53l0x.bin" | awk '{print $1}')
-          SHA_XMAS=$(sha256sum "release_assets/avianlens-${VERSION}-xmas.bin" | awk '{print $1}')
 
           cat > release_assets/manifest.json <<EOF
           {
             "version": "${VERSION}",
-            "tag": "${GITHUB_REF_NAME}",
+            "tag": "${TAG}",
+            "channel": "${CHANNEL}",
             "min_battery_mv": 3800,
             "variants": {
+              "dev": {
+                "filename": "avianlens-${VERSION}-dev.bin",
+                "sha256": "${SHA_DEV}"
+              },
+              "prod": {
+                "filename": "avianlens-${VERSION}-prod.bin",
+                "sha256": "${SHA_PROD}"
+              },
               "vl53l1x": {
-                "filename": "avianlens-${VERSION}-vl53l1x.bin",
-                "sha256": "${SHA_L1X}"
+                "filename": "avianlens-${VERSION}-prod.bin",
+                "sha256": "${SHA_PROD}"
               },
               "vl53l0x": {
                 "filename": "avianlens-${VERSION}-vl53l0x.bin",
                 "sha256": "${SHA_L0X}"
-              },
-              "xmas": {
-                "filename": "avianlens-${VERSION}-xmas.bin",
-                "sha256": "${SHA_XMAS}"
               }
             }
           }
@@ -67,5 +113,15 @@ jobs:
       - name: Publish GitHub Release with OTA artifacts
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           files: release_assets/*
           generate_release_notes: true
+
+      - name: Sync Render Dev backend OTA cache immediately
+        if: steps.meta.outputs.prerelease == 'true'
+        continue-on-error: true
+        run: |
+          curl -fsS --max-time 45 -X POST \
+            -H "X-Api-Key: dev-feeder-key" \
+            "https://avianlens-dev.onrender.com/api/v1/admin/sync-ota" || true

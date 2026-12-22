@@ -254,6 +254,8 @@ struct FeederStatus: Codable {
     var cooldownSec: Int = 30
     var countryIso3: String = "USA"
     var admin1Region: String = "NC"
+    var hasLatestFrame: Bool = false
+    var latestImageUrl: String = ""
 
     enum CodingKeys: String, CodingKey {
         case deviceId = "device_id"
@@ -270,6 +272,8 @@ struct FeederStatus: Codable {
         case cooldownSec = "cooldown_sec"
         case countryIso3 = "country_iso3"
         case admin1Region = "admin1_region"
+        case hasLatestFrame = "has_latest_frame"
+        case latestImageUrl = "latest_image_url"
     }
 
     init() {}
@@ -294,6 +298,8 @@ struct FeederStatus: Codable {
         cooldownSec = try c.decodeIfPresent(Int.self, forKey: .cooldownSec) ?? 30
         countryIso3 = try c.decodeIfPresent(String.self, forKey: .countryIso3) ?? "USA"
         admin1Region = try c.decodeIfPresent(String.self, forKey: .admin1Region) ?? "NC"
+        hasLatestFrame = try c.decodeIfPresent(Bool.self, forKey: .hasLatestFrame) ?? false
+        latestImageUrl = try c.decodeIfPresent(String.self, forKey: .latestImageUrl) ?? ""
     }
 }
 

@@ -1,7 +1,8 @@
-const DEVICE_ID = "feeder-01";
+const DEFAULT_DEVICE_ID = "feeder-01";
 const STORAGE_TOUR_DONE = "avianlens_tour_done_v2";
 const STORAGE_SHOWCASE = "avianlens_showcase_on_v2";
 const STORAGE_THEME_MODE = "avianlens_theme_mode_v2"; // "auto" | "light" | "dark"
+const STORAGE_WEB_LAN_IP = "avianlens_web_lan_ip_v1";
 
 // Sample showcase sightings — stay visible until a real photo is captured OR turned off in Settings
 const nowSec = Math.floor(Date.now() / 1000);
@@ -111,6 +112,9 @@ let state = {
   lifelist: [],
   analytics: null,
   status: null,
+  activeDeviceId: DEFAULT_DEVICE_ID,
+  lanStreamActive: false,
+  lanStreamTimer: null,
   tourStep: 0,
   tourOpen: false,
   showcaseActive: false,
@@ -917,11 +921,18 @@ function showTab(t) {
 
 async function refreshAll(isInitial = false) {
   try {
+    const activeFeeder = await fetch("/api/v1/feeder/active")
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    if (activeFeeder && activeFeeder.device_id) {
+      state.activeDeviceId = activeFeeder.device_id;
+    }
+    const devId = state.activeDeviceId || DEFAULT_DEVICE_ID;
     const [sightings, lifelist, analytics, status] = await Promise.all([
       fetch("/api/v1/sightings").then((r) => r.json()),
       fetch("/api/v1/lifelist").then((r) => r.json()),
-      fetch("/api/v1/analytics?device_id=" + DEVICE_ID).then((r) => r.json()),
-      fetch("/api/v1/feeder/status/" + DEVICE_ID).then((r) => r.json())
+      fetch("/api/v1/analytics?device_id=" + encodeURIComponent(devId)).then((r) => r.json()),
+      activeFeeder ? Promise.resolve(activeFeeder) : fetch("/api/v1/feeder/status/" + encodeURIComponent(devId)).then((r) => r.json())
     ]);
     const hadRealBefore = state.sightings.length > 0;
     state.sightings = sightings;
@@ -1009,6 +1020,7 @@ function renderAll() {
   document.getElementById("stat-rssi").textContent = st.rssi ? `${st.rssi} dBm Wi-Fi` : "Direct USB-C Demo Mode";
 
   renderRejectBanner();
+  renderWebLiveCamera(st);
   renderDevForecast(sightings);
   renderDevBirdSchedules();
   renderFeed(sightings);
@@ -1397,8 +1409,9 @@ function renderLifeListAndTrackers(sightings, lifelist) {
 
 function renderTelemetry(st, confPct) {
   const rows = [
+    ["Active Feeder ID", st.device_id || state.activeDeviceId || DEFAULT_DEVICE_ID],
     ["Connection", st.online ? "Online" : "USB Bench / Deep Sleep"],
-    ["Battery", st.battery_mv ? `${st.battery_pct}% (${st.battery_mv} mV)` : "USB-C Powered"],
+    ["Battery", st.battery_mv ? `${st.battery_pct}% (${st.battery_mv} mV)` : "USB-C / No VBAT Divider"],
     ["Wi-Fi Signal", st.rssi ? `${st.rssi} dBm` : "No u.FL Antenna / USB Mode"],
     ["Firmware", `v${st.fw_version || "1.0.0"}`],
     ["Active AI Match Gate", `≥ ${confPct}%`],
@@ -1408,6 +1421,101 @@ function renderTelemetry(st, confPct) {
   document.getElementById("telemetry-rows").innerHTML = rows
     .map(([k, v]) => `<div class="kv-row"><span>${k}</span><strong>${escapeHtml(v)}</strong></div>`)
     .join("");
+}
+
+function renderWebLiveCamera(st) {
+  const dot = document.getElementById("web-cam-dot");
+  const pill = document.getElementById("web-cam-device-pill");
+  const sub = document.getElementById("web-cam-sub");
+  const img = document.getElementById("web-cam-img");
+  const empty = document.getElementById("web-cam-empty");
+  const ipInput = document.getElementById("web-lan-ip");
+  const btn = document.getElementById("web-lan-toggle-btn");
+  if (!dot || !img || !empty) return;
+
+  if (ipInput && !ipInput.value) {
+    const savedIp = localStorage.getItem(STORAGE_WEB_LAN_IP) || "";
+    if (savedIp) ipInput.value = savedIp;
+  }
+
+  const devId = st?.device_id || state.activeDeviceId || DEFAULT_DEVICE_ID;
+  const isOnline = Boolean(st?.online || state.lanStreamActive);
+  dot.classList.toggle("idle", !isOnline);
+  if (pill) {
+    const batTxt = st?.battery_mv ? ` · ${st.battery_pct}%` : "";
+    const rssiTxt = st?.rssi ? ` · ${st.rssi} dBm` : "";
+    pill.textContent = state.lanStreamActive
+      ? `LIVE LAN · ${ipInput?.value?.trim() || devId}`
+      : (st?.last_seen ? `${devId}${batTxt}${rssiTxt}` : "Waiting for feeder...");
+  }
+  if (btn) {
+    btn.textContent = state.lanStreamActive ? "⏹ Stop LAN" : "▶ Stream LAN";
+  }
+
+  if (state.lanStreamActive) {
+    return; // Managed by setInterval LAN frame puller
+  }
+
+  if (st?.has_latest_frame && st?.latest_image_url) {
+    const ts = st.last_seen ? new Date(st.last_seen * 1000).toLocaleTimeString() : "just now";
+    if (sub) sub.textContent = `Latest cloud camera snapshot from ${devId} (updated ${ts}). Enter local IP for direct live video.`;
+    img.onload = () => {
+      img.style.display = "block";
+      empty.style.display = "none";
+    };
+    img.onerror = () => {
+      img.style.display = "none";
+      empty.style.display = "block";
+    };
+    img.src = `${st.latest_image_url}?t=${Date.now()}`;
+  } else {
+    img.style.display = "none";
+    empty.style.display = "block";
+  }
+}
+
+function refreshWebCameraFrame() {
+  const ipInput = document.getElementById("web-lan-ip");
+  const img = document.getElementById("web-cam-img");
+  const empty = document.getElementById("web-cam-empty");
+  if (!img || !empty) return;
+
+  if (state.lanStreamActive) {
+    const rawIp = (ipInput?.value || "").trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+    if (!rawIp) return;
+    img.onload = () => {
+      img.style.display = "block";
+      empty.style.display = "none";
+    };
+    img.src = `http://${rawIp}/snap?t=${Date.now()}`;
+    return;
+  }
+  renderWebLiveCamera(state.status || {});
+}
+
+function toggleWebLanStream() {
+  const ipInput = document.getElementById("web-lan-ip");
+  const sub = document.getElementById("web-cam-sub");
+  if (state.lanStreamActive) {
+    state.lanStreamActive = false;
+    if (state.lanStreamTimer) {
+      clearInterval(state.lanStreamTimer);
+      state.lanStreamTimer = null;
+    }
+    renderWebLiveCamera(state.status || {});
+    return;
+  }
+  const rawIp = (ipInput?.value || "").trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+  if (!rawIp) {
+    alert("Enter your feeder's local IP address (shown on its OLED screen, e.g. 192.168.1.50).");
+    return;
+  }
+  localStorage.setItem(STORAGE_WEB_LAN_IP, rawIp);
+  state.lanStreamActive = true;
+  if (sub) sub.textContent = `Streaming live directly from http://${rawIp}/snap on your home Wi-Fi.`;
+  renderWebLiveCamera(state.status || {});
+  refreshWebCameraFrame();
+  state.lanStreamTimer = setInterval(refreshWebCameraFrame, 700);
 }
 
 // ============================================================================
@@ -1585,19 +1693,35 @@ async function saveSettings() {
   const country_iso3 = document.getElementById("set-country").value.trim().toUpperCase();
   const admin1_region = document.getElementById("set-region").value.trim().toUpperCase();
   const cooldown_sec = parseInt(document.getElementById("set-cooldown").value, 10) || 30;
-  await fetch(`/api/v1/feeder/settings/${DEVICE_ID}`, {
+  const devId = state.activeDeviceId || DEFAULT_DEVICE_ID;
+  const headers = { "Content-Type": "application/json" };
+  if (state.isDev) headers["X-Api-Key"] = "dev-feeder-key";
+  const res = await fetch(`/api/v1/feeder/settings/${encodeURIComponent(devId)}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({ min_confidence, country_iso3, admin1_region, cooldown_sec })
   });
   pushUserPreferencesPatch({ min_confidence, country_iso3, admin1_region });
-  alert(`Settings saved! Auto-accept gate is now ≥ ${Math.round(min_confidence * 100)}%.`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(`Feeder settings update failed (${res.status}): ${err.detail || "Check API key / local Wi-Fi"}`);
+  } else {
+    alert(`Settings saved for ${devId}! Auto-accept gate is now ≥ ${Math.round(min_confidence * 100)}%.`);
+  }
   refreshAll();
 }
 
 async function queueRemoteSnap() {
-  await fetch(`/api/v1/feeder/check/${DEVICE_ID}`, { method: "POST" });
-  alert("Remote Wi-Fi snapshot queued for the feeder's next wake.");
+  const devId = state.activeDeviceId || DEFAULT_DEVICE_ID;
+  const headers = {};
+  if (state.isDev) headers["X-Api-Key"] = "dev-feeder-key";
+  const res = await fetch(`/api/v1/feeder/check/${encodeURIComponent(devId)}`, { method: "POST", headers });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(`Could not queue snapshot (${res.status}): ${err.detail || "Check API key / local Wi-Fi"}`);
+  } else {
+    alert(`Remote Wi-Fi snapshot queued for ${devId}'s next wake.`);
+  }
   refreshAll();
 }
 

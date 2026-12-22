@@ -99,12 +99,14 @@ final class AvianLensCoreTests: XCTestCase {
             deviceId: "feeder-4480-test",
             displayName: "Bench Feeder",
             hubURL: "https://avianlens-prod.onrender.com/",
-            apiKey: "test-key"
+            apiKey: "test-key",
+            verifiedLocalIP: "192.168.86.153"
         )
         let paired = guardObj.pairedFeeders.first(where: { $0.deviceId == "feeder-4480-test" })
         XCTAssertNotNil(paired)
         XCTAssertEqual(paired?.hubURL, "https://avianlens-prod.onrender.com")
         XCTAssertEqual(paired?.networkLabel, "AvianLens Cloud (HTTPS)")
+        XCTAssertEqual(paired?.lastVerifiedLocalIP, "192.168.86.153")
         if let paired {
             guardObj.removePairedFeeder(paired)
         }

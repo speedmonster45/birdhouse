@@ -241,6 +241,21 @@ def _get_device_min_confidence(device_id: str) -> float:
     return DEFAULT_MIN_CONFIDENCE
 
 
+def _latest_frame_path(device_id: str) -> Path:
+    import re
+
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", (device_id or "feeder-01").strip())[:64] or "feeder-01"
+    return IMG_DIR / f"latest_{safe}.jpg"
+
+
+def _save_latest_feeder_frame(device_id: str, img_bytes: bytes) -> None:
+    try:
+        _latest_frame_path(device_id).write_bytes(img_bytes)
+        (IMG_DIR / "latest_any.jpg").write_bytes(img_bytes)
+    except Exception:
+        pass
+
+
 def _increment_rejected(device_id: str) -> None:
     with get_conn() as conn:
         conn.execute(
@@ -254,8 +269,8 @@ def _increment_rejected(device_id: str) -> None:
 
 
 def _resolve_ota_url(current_fw: str, base_url: str, battery_mv: int = 4100) -> Optional[str]:
-    # Safety Guard #1: Never flash OTA when battery is low (< 3800 mV) unless USB-powered (battery_mv == 0)
-    if battery_mv > 0 and battery_mv < 3800:
+    # Safety Guard #1: Never flash OTA when battery is low (< 3800 mV) unless USB/unpopulated divider (<= 1000 mV)
+    if battery_mv > 1000 and battery_mv < 3800:
         return None
     target_ver = OTA_TARGET_VERSION
     manifest_file = OTA_DIR / "manifest.json"
@@ -265,14 +280,38 @@ def _resolve_ota_url(current_fw: str, base_url: str, battery_mv: int = 4100) -> 
             target_ver = str(m.get("version", "")).strip()
         except Exception:
             target_ver = ""
-    if not target_ver or current_fw.startswith(target_ver):
+    if not target_ver:
         return None
-    # Match hardware build flavor if present
-    variant = "xmas" if "xmas" in current_fw else ("vl53l0x" if "vl53l0x" in current_fw else "vl53l1x")
-    candidates = [
-        OTA_DIR / f"avianlens-{target_ver}-{variant}.bin",
-        OTA_DIR / f"{target_ver}.bin",
-    ]
+    cur_norm = (current_fw or "").strip()
+    variant = "prod"
+    cur_ver = cur_norm
+    for suffix, mapped in (
+        ("-xmas", "xmas"),
+        ("-dev", "dev"),
+        ("-vl53l0x", "vl53l0x"),
+        ("-vl53l1x", "prod"),
+        ("-prod", "prod"),
+    ):
+        if cur_norm.endswith(suffix):
+            variant = mapped
+            cur_ver = cur_norm[: -len(suffix)]
+            break
+    if cur_ver == target_ver:
+        return None
+
+    # Strict variant isolation: Dev feeders ONLY pull -dev binaries; Prod feeders ONLY pull -prod/-vl53l1x!
+    if variant == "xmas":
+        candidates = [OTA_DIR / f"avianlens-{target_ver}-xmas.bin"]
+    elif variant == "dev":
+        candidates = [OTA_DIR / f"avianlens-{target_ver}-dev.bin"]
+    elif variant == "vl53l0x":
+        candidates = [OTA_DIR / f"avianlens-{target_ver}-vl53l0x.bin"]
+    else:
+        candidates = [
+            OTA_DIR / f"avianlens-{target_ver}-prod.bin",
+            OTA_DIR / f"avianlens-{target_ver}-vl53l1x.bin",
+            OTA_DIR / f"{target_ver}.bin",
+        ]
     for f in candidates:
         if f.exists():
             return f"{base_url}/api/v1/ota/{f.name}"
@@ -1377,38 +1416,56 @@ def serve_install_script():
     )
 
 
-@app.post("/api/v1/admin/sync-ota")
-async def sync_ota_from_github(x_api_key: str = Header(default="")):
-    """Outbound HTTPS check against GitHub Releases to download & SHA-256 verify latest ESP32 OTA .bin."""
+async def _sync_ota_releases_impl(include_prereleases: Optional[bool] = None) -> dict:
+    """Downloads & SHA-256 verifies latest matching ESP32 OTA release from GitHub Releases.
+    Dev (`APP_ENV=dev`) pulls prereleases (e.g. fw-v1.0.2-dev.1) so Dev OTAs never touch Prod."""
     import hashlib
 
-    _check_api_key(x_api_key)
     repo = os.getenv("GITHUB_REPO", "speedmonster45/birdhouse")
-    api_url = f"https://api.github.com/repos/{repo}/releases/latest"
+    allow_pre = (APP_ENV == "dev") if include_prereleases is None else include_prereleases
+    headers = {"Accept": "application/vnd.github+json"}
+    gh_token = os.getenv("GITHUB_TOKEN", "").strip()
+    if gh_token:
+        headers["Authorization"] = f"Bearer {gh_token}"
 
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-        r = await client.get(api_url, headers={"Accept": "application/vnd.github+json"})
-        if r.status_code == 404:
-            return {"status": "no_releases_yet", "repo": repo}
-        if r.status_code != 200:
-            raise HTTPException(status_code=502, detail=f"GitHub API HTTP {r.status_code}")
-        rel = r.json()
+    async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
+        if allow_pre:
+            r = await client.get(f"https://api.github.com/repos/{repo}/releases?per_page=10", headers=headers)
+            if r.status_code == 404:
+                return {"status": "no_releases_yet", "repo": repo}
+            if r.status_code != 200:
+                raise HTTPException(status_code=502, detail=f"GitHub API HTTP {r.status_code}")
+            releases = [x for x in (r.json() or []) if not x.get("draft")]
+            rel = next(
+                (x for x in releases if any(a.get("name") == "manifest.json" for a in x.get("assets", []))),
+                None,
+            )
+            if not rel:
+                return {"status": "no_releases_yet", "repo": repo}
+        else:
+            r = await client.get(f"https://api.github.com/repos/{repo}/releases/latest", headers=headers)
+            if r.status_code == 404:
+                return {"status": "no_releases_yet", "repo": repo}
+            if r.status_code != 200:
+                raise HTTPException(status_code=502, detail=f"GitHub API HTTP {r.status_code}")
+            rel = r.json()
+
         assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
         if "manifest.json" not in assets:
             return {"status": "ignored_no_manifest", "tag": rel.get("tag_name")}
 
-        m_resp = await client.get(assets["manifest.json"])
+        m_resp = await client.get(assets["manifest.json"], headers=headers)
         manifest = m_resp.json()
         downloaded = []
-        for v_key, v_info in manifest.get("variants", {}).items():
-            fname = v_info["filename"]
+        for _v_key, v_info in manifest.get("variants", {}).items():
+            fname = Path(v_info["filename"]).name
             expected_sha = v_info["sha256"].lower()
             if fname not in assets:
                 continue
             dest = OTA_DIR / fname
             if dest.exists() and hashlib.sha256(dest.read_bytes()).hexdigest().lower() == expected_sha:
                 continue
-            b_resp = await client.get(assets[fname])
+            b_resp = await client.get(assets[fname], headers=headers)
             actual_sha = hashlib.sha256(b_resp.content).hexdigest().lower()
             if actual_sha != expected_sha:
                 raise HTTPException(status_code=502, detail=f"SHA-256 mismatch on {fname}!")
@@ -1418,19 +1475,128 @@ async def sync_ota_from_github(x_api_key: str = Header(default="")):
         (OTA_DIR / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         return {
             "status": "synced",
+            "tag": rel.get("tag_name"),
+            "prerelease": bool(rel.get("prerelease")),
             "version": manifest.get("version"),
             "downloaded": downloaded,
         }
 
 
+@app.on_event("startup")
+async def _auto_hydrate_ota_on_boot():
+    if os.getenv("AUTO_SYNC_OTA_ON_BOOT", "false").lower() != "true":
+        return
+    import asyncio
+
+    async def _bg_sync():
+        try:
+            await _sync_ota_releases_impl()
+        except Exception:
+            pass
+
+    asyncio.create_task(_bg_sync())
+
+
+@app.post("/api/v1/admin/sync-ota")
+async def sync_ota_from_github(
+    include_prereleases: Optional[bool] = None,
+    x_api_key: str = Header(default=""),
+):
+    """Outbound HTTPS check against GitHub Releases to download & SHA-256 verify latest ESP32 OTA .bin."""
+    _check_api_key(x_api_key)
+    return await _sync_ota_releases_impl(include_prereleases=include_prereleases)
+
+
+@app.get("/api/v1/admin/ota/status")
+def get_ota_cache_status(x_api_key: str = Header(default="")):
+    """Reports currently staged OTA manifest and cached .bin binaries on this backend."""
+    import hashlib
+
+    _check_api_key(x_api_key)
+    manifest_file = OTA_DIR / "manifest.json"
+    manifest = None
+    if manifest_file.exists():
+        try:
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        except Exception:
+            manifest = None
+    files = []
+    for f in sorted(OTA_DIR.glob("*.bin")):
+        raw = f.read_bytes()
+        files.append(
+            {
+                "filename": f.name,
+                "size_bytes": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+        )
+    return {"env": APP_ENV, "manifest": manifest, "files": files}
+
+
+@app.post("/api/v1/admin/ota/upload")
+async def upload_ota_binary(
+    request: Request,
+    version: str,
+    variant: str = "dev",
+    x_api_key: str = Header(default=""),
+):
+    """Directly stage an ESP32 .bin onto this backend for instant OTA testing (requires X-Api-Key)."""
+    import hashlib
+    import re
+
+    _check_api_key(x_api_key)
+    clean_ver = re.sub(r"[^A-Za-z0-9._-]", "", version.strip())[:32]
+    clean_var = variant.strip().lower()
+    if not clean_ver or clean_var not in {"dev", "prod", "vl53l1x", "vl53l0x"}:
+        raise HTTPException(status_code=400, detail="Provide valid version and variant (dev|prod|vl53l1x|vl53l0x).")
+    bin_bytes = await _read_bounded_body(request, max_bytes=4 * 1024 * 1024)
+    if len(bin_bytes) < 4096 or bin_bytes[0] != 0xE9:
+        raise HTTPException(status_code=400, detail="Invalid ESP32 firmware .bin (missing 0xE9 image magic).")
+
+    fname = f"avianlens-{clean_ver}-{clean_var}.bin"
+    dest = OTA_DIR / fname
+    dest.write_bytes(bin_bytes)
+    sha = hashlib.sha256(bin_bytes).hexdigest()
+
+    manifest_file = OTA_DIR / "manifest.json"
+    manifest = {"version": clean_ver, "channel": APP_ENV, "min_battery_mv": 3800, "variants": {}}
+    if manifest_file.exists():
+        try:
+            existing = json.loads(manifest_file.read_text(encoding="utf-8"))
+            if existing.get("version") == clean_ver and isinstance(existing.get("variants"), dict):
+                manifest = existing
+        except Exception:
+            pass
+    manifest["version"] = clean_ver
+    manifest.setdefault("variants", {})[clean_var] = {"filename": fname, "sha256": sha}
+    manifest_file.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    return {
+        "status": "staged",
+        "version": clean_ver,
+        "variant": clean_var,
+        "filename": fname,
+        "size_bytes": len(bin_bytes),
+        "sha256": sha,
+    }
+
+
 @app.get("/api/v1/ota/{filename}")
 def download_ota(filename: str, x_api_key: str = Header(default="")):
+    import hashlib
+
     _check_api_key(x_api_key)
     safe_name = Path(filename).name
     target = OTA_DIR / safe_name
     if not target.exists():
         raise HTTPException(status_code=404, detail="OTA firmware binary not found")
-    return FileResponse(str(target), media_type="application/octet-stream", filename=safe_name)
+    sha256_hex = hashlib.sha256(target.read_bytes()).hexdigest()
+    return FileResponse(
+        str(target),
+        media_type="application/octet-stream",
+        filename=safe_name,
+        headers={"X-Firmware-SHA256": sha256_hex, "Cache-Control": "no-store"},
+    )
 
 
 # ============================================================================
@@ -1663,6 +1829,7 @@ async def usb_snap_from_esp32(
     img_path = IMG_DIR / f"{sighting_id}.jpg"
     thumb_path = THUMB_DIR / f"{sighting_id}.jpg"
     img_path.write_bytes(img_bytes)
+    _save_latest_feeder_frame(device_id, img_bytes)
 
     min_conf = _get_device_min_confidence(device_id)
     cls_out = classifier.predict(img_bytes, img_path, thumb_path)
@@ -1970,6 +2137,9 @@ async def ingest_frame(
     img_path = IMG_DIR / f"{sighting_id}.jpg"
     thumb_path = THUMB_DIR / f"{sighting_id}.jpg"
     img_path.write_bytes(img_bytes)
+    # Preserve latest raw camera frame BEFORE the >=85% bird gate so website & app
+    # can always view the camera even indoors when no bird is perched.
+    _save_latest_feeder_frame(x_device_id, img_bytes)
 
     base_url = PUBLIC_BASE_URL or str(request.base_url).rstrip("/")
 
@@ -2557,6 +2727,77 @@ def get_analytics(device_id: str = "feeder-01"):
     }
 
 
+@app.get("/api/v1/feeder/latest/{device_id}.jpg")
+def get_latest_feeder_frame(device_id: str):
+    """Returns the most recent raw JPEG uploaded by this feeder (even if below the 85% bird gate)."""
+    target = _latest_frame_path(device_id)
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="No camera frame received from this feeder yet.")
+    return FileResponse(
+        str(target),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
+
+
+@app.get("/api/v1/feeder/latest.jpg")
+def get_latest_any_feeder_frame():
+    """Returns the most recent raw JPEG uploaded by any feeder."""
+    target = IMG_DIR / "latest_any.jpg"
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="No camera frame received from any feeder yet.")
+    return FileResponse(
+        str(target),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
+
+
+@app.get("/api/v1/feeder/active")
+def get_active_feeder():
+    """Auto-discovers the most recently active feeder so web & app never rely on hardcoded 'feeder-01'."""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM feeder_status ORDER BY last_seen DESC LIMIT 1"
+        ).fetchone()
+        if not row:
+            any_latest = (IMG_DIR / "latest_any.jpg").exists()
+            return {
+                "device_id": "feeder-01",
+                "online": False,
+                "battery_mv": 0,
+                "battery_pct": 0,
+                "rssi": 0,
+                "fw_version": "unknown",
+                "last_seen": 0,
+                "snapshot_requested": False,
+                "seed_low": False,
+                "min_confidence": DEFAULT_MIN_CONFIDENCE,
+                "rejected_count": 0,
+                "cooldown_sec": 30,
+                "country_iso3": "USA",
+                "admin1_region": "NC",
+                "has_latest_frame": any_latest,
+                "latest_image_url": "/api/v1/feeder/latest.jpg" if any_latest else "",
+            }
+        dev_id = row["device_id"]
+        low_row = conn.execute(
+            "SELECT seed_low FROM sightings WHERE device_id=? ORDER BY timestamp DESC LIMIT 1",
+            (dev_id,),
+        ).fetchone()
+    mv = row["battery_mv"] or 0
+    pct = max(0, min(100, int((mv - 3200) / (4180 - 3200) * 100))) if mv > 0 else 0
+    has_frame = _latest_frame_path(dev_id).exists()
+    return {
+        **dict(row),
+        "online": (int(time.time()) - (row["last_seen"] or 0)) < 3600,
+        "battery_pct": pct,
+        "seed_low": bool(low_row["seed_low"]) if low_row else False,
+        "has_latest_frame": has_frame,
+        "latest_image_url": f"/api/v1/feeder/latest/{dev_id}.jpg" if has_frame else "",
+    }
+
+
 @app.get("/api/v1/feeder/status/{device_id}")
 def get_feeder_status(device_id: str):
     with get_conn() as conn:
@@ -2567,8 +2808,10 @@ def get_feeder_status(device_id: str):
             "SELECT seed_low FROM sightings WHERE device_id=? ORDER BY timestamp DESC LIMIT 1",
             (device_id,),
         ).fetchone()
+    has_frame = _latest_frame_path(device_id).exists()
     if not row:
         return {
+            "device_id": device_id,
             "online": False,
             "battery_mv": 0,
             "battery_pct": 0,
@@ -2581,6 +2824,8 @@ def get_feeder_status(device_id: str):
             "cooldown_sec": 30,
             "country_iso3": "USA",
             "admin1_region": "NC",
+            "has_latest_frame": has_frame,
+            "latest_image_url": f"/api/v1/feeder/latest/{device_id}.jpg" if has_frame else "",
         }
     mv = row["battery_mv"]
     pct = max(0, min(100, int((mv - 3200) / (4180 - 3200) * 100))) if mv > 0 else 0
@@ -2589,6 +2834,8 @@ def get_feeder_status(device_id: str):
         "online": (int(time.time()) - row["last_seen"]) < 3600,
         "battery_pct": pct,
         "seed_low": bool(low_row["seed_low"]) if low_row else False,
+        "has_latest_frame": has_frame,
+        "latest_image_url": f"/api/v1/feeder/latest/{device_id}.jpg" if has_frame else "",
     }
 
 
