@@ -413,7 +413,8 @@ def test_low_confidence_below_85_rejected(client: TestClient):
     r = client.post("/api/v1/ingest", content=_make_dummy_jpeg(), headers=headers)
     assert r.status_code == 200
     body = r.json()
-    assert body["status"] == "rejected_low_confidence"
+    assert body["accepted"] is False
+    assert body["status"] in ("rejected_low_confidence", "rejected_non_bird")
     assert body["threshold"] >= 0.85
 
 

@@ -19,6 +19,11 @@
 #include <mbedtls/sha256.h>
 #include <sys/time.h>
 #include <stdarg.h>
+#include <memory>
+
+// Give Arduino loopTask 16 KB stack (up from 8 KB default) so nested HTTPS TLS
+// handshakes during over-the-internet OTA downloads never trip the stack canary!
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 #include "pins.h"
 #include "config.h"
@@ -58,6 +63,7 @@ RTC_DATA_ATTR uint8_t  rtcCachedBssid[6]   = {0};
 RTC_DATA_ATTR int32_t  rtcCachedChannel    = 0;
 RTC_DATA_ATTR int      rtcPrevVbatMv       = -1;
 RTC_DATA_ATTR bool     rtcSolarCharging    = false;
+RTC_DATA_ATTR uint8_t  rtcOtaCrashGuard    = 0;
 
 Preferences prefs;
 #if USE_VL53L1X
@@ -538,6 +544,7 @@ void handleSerialLine(String line,
     }
 
     if (line == "OTA_CHECK") {
+        rtcOtaCrashGuard = 0;
         port.print("<<OTA_CHECKING>>\n");
         port.flush();
         BatteryTelemetry bt = readBatteryTelemetry();
@@ -1146,6 +1153,7 @@ bool connectWiFiFast(int maxRetriesOverride) {
 // OTA FIRMWARE UPDATE + SAFE SHA-256 VERIFICATION & ROLLBACK GUARD (T-006)
 // ============================================================================
 void confirmOtaImageIfPending() {
+    rtcOtaCrashGuard = 0;
     const esp_partition_t* running = esp_ota_get_running_partition();
     esp_ota_img_states_t otaState;
     if (esp_ota_get_state_partition(running, &otaState) == ESP_OK) {
@@ -1167,65 +1175,80 @@ void performOtaUpdate(const String& rawOtaUrl) {
         return;
     }
 
+    if (rtcOtaCrashGuard >= 2) {
+        logPrintln("[OTA] Skipping OTA after repeated unexpected resets (reset guard on next manual OTA_CHECK).");
+        return;
+    }
+    rtcOtaCrashGuard++;
+
     String otaUrl(resolvedStd.c_str());
     logPrintln("[OTA] Downloading firmware from: " + otaUrl);
     oledShowStatus("OTA UPDATE!", "DOWNLOADING FW...", "DO NOT UNPLUG", FW_VERSION_FULL);
     stopMdnsAndLiveServer();
 
-    WiFiClient plainClient;
-    WiFiClientSecure secureClient;
-    HTTPClient http;
-    if (!beginHttpClient(http, plainClient, secureClient, otaUrl)) {
+    // Heap-allocate TLS client, SHA-256 context, and 2 KB stream buffer to keep stack minimal
+    std::unique_ptr<WiFiClient> plainClient(new (std::nothrow) WiFiClient());
+    std::unique_ptr<WiFiClientSecure> secureClient(new (std::nothrow) WiFiClientSecure());
+    std::unique_ptr<HTTPClient> http(new (std::nothrow) HTTPClient());
+    std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[2048]);
+    std::unique_ptr<mbedtls_sha256_context> shaCtx(new (std::nothrow) mbedtls_sha256_context());
+    if (!plainClient || !secureClient || !http || !buf || !shaCtx) {
+        logPrintln("[OTA] Heap allocation failed!");
+        return;
+    }
+
+    if (!beginHttpClient(*http, *plainClient, *secureClient, otaUrl)) {
         logPrintln("[OTA] HTTP client begin failed.");
         return;
     }
 
-    http.setTimeout(30000);
-    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-    http.setRedirectLimit(5);
+    http->setTimeout(30000);
+    http->setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    http->setRedirectLimit(5);
 
     const char* headerKeys[] = {"X-Firmware-SHA256"};
-    http.collectHeaders(headerKeys, 1);
+    http->collectHeaders(headerKeys, 1);
 
     // Only attach X-Api-Key when OTA URL shares origin with configured backend API
     if (avianlens::urlsShareOrigin(resolvedStd, cfgApiUrl.c_str())) {
-        http.addHeader("X-Api-Key", cfgApiKey);
+        http->addHeader("X-Api-Key", cfgApiKey);
     }
 
     esp_task_wdt_reset();
-    int code = http.GET();
+    int code = http->GET();
     if (code != 200) {
         logPrintf("[OTA] Download failed: HTTP %d\n", code);
         char errLine[24];
         snprintf(errLine, sizeof(errLine), "OTA HTTP ERR %d", code);
         oledShowStatus("OTA FAILED", errLine, "KEEPING CURRENT FW", FW_VERSION_FULL);
-        http.end();
+        http->end();
+        rtcOtaCrashGuard = 0;
         delay(1500);
         return;
     }
 
-    int totalLen = http.getSize();
+    int totalLen = http->getSize();
     if (totalLen <= 0) {
         logPrintf("[OTA] Invalid Content-Length: %d\n", totalLen);
-        http.end();
+        http->end();
+        rtcOtaCrashGuard = 0;
         return;
     }
 
-    String expectedSha256 = http.header("X-Firmware-SHA256");
+    String expectedSha256 = http->header("X-Firmware-SHA256");
     expectedSha256.trim();
 
     if (!Update.begin((size_t)totalLen)) {
         logPrintf("[OTA] Update.begin(%d) failed: %s\n", totalLen, Update.errorString());
-        http.end();
+        http->end();
+        rtcOtaCrashGuard = 0;
         return;
     }
 
-    mbedtls_sha256_context shaCtx;
-    mbedtls_sha256_init(&shaCtx);
-    mbedtls_sha256_starts_ret(&shaCtx, 0);
+    mbedtls_sha256_init(shaCtx.get());
+    mbedtls_sha256_starts_ret(shaCtx.get(), 0);
 
-    WiFiClient* stream = http.getStreamPtr();
-    uint8_t buf[2048];
+    WiFiClient* stream = http->getStreamPtr();
     size_t written = 0;
     bool streamError = false;
     unsigned long lastDataMs = millis();
@@ -1235,7 +1258,7 @@ void performOtaUpdate(const String& rawOtaUrl) {
         esp_task_wdt_reset();
         size_t avail = stream ? (size_t)stream->available() : 0;
         if (avail == 0) {
-            if (!http.connected() || (millis() - lastDataMs > 15000UL)) {
+            if (!http->connected() || (millis() - lastDataMs > 15000UL)) {
                 streamError = true;
                 break;
             }
@@ -1243,27 +1266,28 @@ void performOtaUpdate(const String& rawOtaUrl) {
             continue;
         }
 
-        size_t toRead = avail < sizeof(buf) ? avail : sizeof(buf);
+        size_t toRead = avail < 2048U ? avail : 2048U;
         size_t remaining = (size_t)totalLen - written;
         if (toRead > remaining) toRead = remaining;
 
-        int n = stream->readBytes(buf, toRead);
+        int n = stream->readBytes(buf.get(), toRead);
         if (n <= 0) {
             streamError = true;
             break;
         }
         lastDataMs = millis();
 
-        if (Update.write(buf, (size_t)n) != (size_t)n) {
+        if (Update.write(buf.get(), (size_t)n) != (size_t)n) {
             streamError = true;
             break;
         }
-        mbedtls_sha256_update_ret(&shaCtx, buf, (size_t)n);
+        mbedtls_sha256_update_ret(shaCtx.get(), buf.get(), (size_t)n);
         written += (size_t)n;
 
         int pct = (int)((written * 100ULL) / (size_t)totalLen);
         if (pct >= lastShownPct + 10 || pct == 100) {
             lastShownPct = pct;
+            logPrintf("[OTA] Flashing %d%% (%u/%d bytes)\n", pct, (unsigned)written, totalLen);
             char pLine[24];
             snprintf(pLine, sizeof(pLine), "FLASHING: %3d%%", pct);
             oledShowStatus("OTA UPDATE!", pLine, "DO NOT UNPLUG", "VERIFYING SHA256");
@@ -1271,15 +1295,16 @@ void performOtaUpdate(const String& rawOtaUrl) {
     }
 
     unsigned char digest[32];
-    mbedtls_sha256_finish_ret(&shaCtx, digest);
-    mbedtls_sha256_free(&shaCtx);
+    mbedtls_sha256_finish_ret(shaCtx.get(), digest);
+    mbedtls_sha256_free(shaCtx.get());
 
     if (streamError || written != (size_t)totalLen) {
         logPrintf("[OTA] Stream/write error (%u/%d bytes): %s\n",
                   (unsigned)written, totalLen, Update.errorString());
         oledShowStatus("OTA FAILED", "STREAM INTERRUPTED", "ROLLBACK SAFE", FW_VERSION_FULL);
         Update.abort();
-        http.end();
+        http->end();
+        rtcOtaCrashGuard = 0;
         delay(1500);
         return;
     }
@@ -1295,7 +1320,8 @@ void performOtaUpdate(const String& rawOtaUrl) {
                       expectedSha256.c_str(), actualHex);
             oledShowStatus("OTA REJECTED", "SHA-256 MISMATCH!", "ROLLBACK SAFE", FW_VERSION_FULL);
             Update.abort();
-            http.end();
+            http->end();
+            rtcOtaCrashGuard = 0;
             delay(2000);
             return;
         }
@@ -1303,9 +1329,10 @@ void performOtaUpdate(const String& rawOtaUrl) {
     }
 
     if (Update.end(true)) {
+        rtcOtaCrashGuard = 0;
         logPrintln("[OTA] Update succeeded! Rebooting to verify...");
         oledShowStatus("OTA COMPLETE!", "SHA-256 VERIFIED", "REBOOTING NOW...", "AUTO-ROLLBACK ARMED");
-        http.end();
+        http->end();
         logFlush();
         delay(800);
         ESP.restart();
@@ -1313,9 +1340,10 @@ void performOtaUpdate(const String& rawOtaUrl) {
         logPrintf("[OTA] Update.end failed: %s\n", Update.errorString());
         oledShowStatus("OTA FAILED", "FLASH COMMIT ERR", "KEEPING CURRENT FW", FW_VERSION_FULL);
         Update.abort();
+        rtcOtaCrashGuard = 0;
         delay(1500);
     }
-    http.end();
+    http->end();
 }
 
 // ============================================================================
@@ -1480,34 +1508,39 @@ bool captureAndUpload(const String& triggerReason, int distanceMm, int vbatMv) {
 void runHeartbeat(int vbatMv) {
     if (!connectWiFiFast()) return;
 
-    JsonDocument req;
-    req["device_id"]  = cfgDeviceId;
-    req["battery_mv"] = vbatMv;
-    req["rssi"]       = WiFi.RSSI();
-    req["fw_version"] = FW_VERSION_FULL;
-    req["boot_count"] = rtcBootCount;
     String payload;
-    serializeJson(req, payload);
+    {
+        JsonDocument req;
+        req["device_id"]  = cfgDeviceId;
+        req["battery_mv"] = vbatMv;
+        req["rssi"]       = WiFi.RSSI();
+        req["fw_version"] = FW_VERSION_FULL;
+        req["boot_count"] = rtcBootCount;
+        serializeJson(req, payload);
+    }
 
     String hbUrl = cfgApiUrl + "/api/v1/feeder/heartbeat";
     bool snapReq = false;
     String otaUrl = "";
 
     for (int attempt = 0; attempt < 2; attempt++) {
-        WiFiClient plainClient;
-        WiFiClientSecure secureClient;
-        HTTPClient http;
-        if (!beginHttpClient(http, plainClient, secureClient, hbUrl)) {
+        std::unique_ptr<WiFiClient> plainClient(new (std::nothrow) WiFiClient());
+        std::unique_ptr<WiFiClientSecure> secureClient(new (std::nothrow) WiFiClientSecure());
+        std::unique_ptr<HTTPClient> http(new (std::nothrow) HTTPClient());
+        if (!plainClient || !secureClient || !http) {
             return;
         }
-        http.setTimeout(HTTP_CLOUD_TIMEOUT_MS);
-        http.addHeader("Content-Type", "application/json");
-        http.addHeader("X-Api-Key", cfgApiKey);
+        if (!beginHttpClient(*http, *plainClient, *secureClient, hbUrl)) {
+            return;
+        }
+        http->setTimeout(HTTP_CLOUD_TIMEOUT_MS);
+        http->addHeader("Content-Type", "application/json");
+        http->addHeader("X-Api-Key", cfgApiKey);
 
         esp_task_wdt_reset();
-        int code = http.POST(payload);
-        String body = http.getString();
-        http.end();
+        int code = http->POST(payload);
+        String body = http->getString();
+        http->end();
         esp_task_wdt_reset();
 
         logPrintf("[HEARTBEAT] Attempt %d -> HTTP %d\n", attempt + 1, code);
