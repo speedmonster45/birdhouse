@@ -957,3 +957,53 @@ def test_latest_feeder_frame_and_active_feeder_auto_discovery(client: TestClient
     img_any = client.get("/api/v1/feeder/latest.jpg")
     assert img_any.status_code == 200
     assert img_any.content == jpg
+
+
+def test_solar_and_battery_telemetry_roundtrip(client: TestClient):
+    # 1. Solar charging heartbeat (4140 mV, D3 = 2070 mV)
+    r_hb = client.post(
+        "/api/v1/feeder/heartbeat",
+        json={
+            "device_id": "feeder-solar",
+            "battery_mv": 4140,
+            "battery_valid": True,
+            "solar_charging": True,
+            "raw_d3_mv": 2070,
+            "rssi": -54,
+            "fw_version": "1.1.1-dev",
+            "boot_count": 3,
+        },
+        headers={"X-Api-Key": API_KEY},
+    )
+    assert r_hb.status_code == 200
+
+    st = client.get("/api/v1/feeder/status/feeder-solar").json()
+    assert st["battery_valid"] is True
+    assert st["solar_charging"] is True
+    assert st["raw_d3_mv"] == 2070
+    assert st["power_state"] == "solar_charging"
+    assert st["battery_pct"] >= 90
+
+    # 2. USB / unpopulated divider heartbeat reports power_state='usb' + raw D3 mV diagnostic
+    r_usb = client.post(
+        "/api/v1/feeder/heartbeat",
+        json={
+            "device_id": "feeder-solar",
+            "battery_mv": 0,
+            "battery_valid": False,
+            "solar_charging": False,
+            "raw_d3_mv": 85,
+            "rssi": -55,
+            "fw_version": "1.1.1-dev",
+            "boot_count": 4,
+        },
+        headers={"X-Api-Key": API_KEY},
+    )
+    assert r_usb.status_code == 200
+
+    st_usb = client.get("/api/v1/feeder/status/feeder-solar").json()
+    assert st_usb["battery_valid"] is False
+    assert st_usb["solar_charging"] is False
+    assert st_usb["raw_d3_mv"] == 85
+    assert st_usb["power_state"] == "usb"
+    assert st_usb["battery_pct"] == 0

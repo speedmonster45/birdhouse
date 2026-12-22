@@ -13,20 +13,32 @@ struct BentoStatsView: View {
     var body: some View {
         let p = theme.palette
         let confPct = Int(store.minConfidencePct.rounded())
+        let st = store.feederStatus
         let batteryText: String = {
-            if store.feederStatus.batteryPct > 0 {
-                return "\(store.feederStatus.batteryPct)%"
+            if st.hasValidBattery {
+                return st.solarCharging ? "☀️ \(st.batteryPct)%" : "🔋 \(st.batteryPct)%"
             }
-            return store.hubConnected ? "USB" : (networkGuard.isOnWiFi ? "LAN" : "Field")
+            if store.hubConnected || st.lastSeen > 0 {
+                return "🔌 USB"
+            }
+            return networkGuard.isOnWiFi ? "Ready" : "Field"
         }()
         let powerHint: String = {
-            if store.feederStatus.rssi != 0 {
-                return "\(store.feederStatus.rssi) dBm Wi-Fi"
+            if st.hasValidBattery {
+                return st.solarCharging
+                    ? "Solar Charging • \(st.voltageString)"
+                    : "Battery • \(st.voltageString)"
+            }
+            if st.rawD3Mv > 0 {
+                return "USB • D3 \(st.rawD3VoltageString)"
+            }
+            if st.rssi != 0 {
+                return "USB Power • \(st.rssi) dBm"
             }
             if !networkGuard.isOnWiFi {
                 return "On-the-Go Mic Ready"
             }
-            return store.hubConnected ? "Local Hub Connected" : "Awaiting Local Hub"
+            return store.hubConnected ? "Feeder Connected" : "Awaiting Feeder"
         }()
 
         LazyVGrid(columns: columns, spacing: 10) {
@@ -49,7 +61,7 @@ struct BentoStatsView: View {
                 palette: p
             )
             statCard(
-                label: "FEEDER POWER",
+                label: "SOLAR & POWER",
                 value: batteryText,
                 hint: powerHint,
                 palette: p

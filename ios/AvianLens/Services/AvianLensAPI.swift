@@ -120,6 +120,19 @@ final class AvianLensAPI {
         return String(data: data, encoding: .utf8) ?? "OK"
     }
 
+    /// Triggers an immediate internet OTA firmware check on a LAN-reachable ESP32-S3 (`POST http://<ip>/ota-check`).
+    func triggerLocalOtaCheck(cameraURL: URL) async throws -> String {
+        guard LocalNetworkGuard.isLocalNetworkHost(cameraURL.host ?? "") else {
+            throw LocalNetworkError.nonLocalHostBlocked(cameraURL.host ?? "")
+        }
+        var req = URLRequest(url: cameraURL.appendingPathComponent("ota-check"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 10
+        let (data, resp) = try await session.data(for: req)
+        try checkHTTP(resp, data: data)
+        return String(data: data, encoding: .utf8) ?? "Checking for updates"
+    }
+
     func fetchSightings(hubURL: String, limit: Int = 50) async throws -> [Sighting] {
         let base = try localBaseURL(hubURL)
         let url = base.appendingPathComponent("api/v1/sightings")

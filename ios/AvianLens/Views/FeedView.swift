@@ -28,10 +28,6 @@ struct FeedView: View {
                     devActivityForecastCard(allSightings: allSightings, palette: p)
                 }
 
-                if flags.devBirdSchedules {
-                    BirdScheduleCardView()
-                }
-
                 if let rejected = store.lastRejected {
                     rejectedBanner(rejected, palette: p)
                 }

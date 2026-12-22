@@ -1400,28 +1400,37 @@ bool postFrameToBackend(camera_fb_t* fb,
     }
 
     String ingestUrl = cfgApiUrl + "/api/v1/ingest";
+    BatteryTelemetry bt = readBatteryTelemetry();
+    int reportedMv = bt.valid ? bt.vbatMv : (vbatMv >= 2800 ? vbatMv : 0);
     for (int attempt = 0; attempt < 2; attempt++) {
-        WiFiClient plainClient;
-        WiFiClientSecure secureClient;
-        HTTPClient http;
-        if (!beginHttpClient(http, plainClient, secureClient, ingestUrl)) {
+        std::unique_ptr<WiFiClient> plainClient(new (std::nothrow) WiFiClient());
+        std::unique_ptr<WiFiClientSecure> secureClient(new (std::nothrow) WiFiClientSecure());
+        std::unique_ptr<HTTPClient> http(new (std::nothrow) HTTPClient());
+        if (!plainClient || !secureClient || !http) {
+            setUploadStatusLabel(-1, "OOM");
+            return false;
+        }
+        if (!beginHttpClient(*http, *plainClient, *secureClient, ingestUrl)) {
             setUploadStatusLabel(-1, "BAD URL");
             return false;
         }
-        http.setTimeout(HTTP_CLOUD_TIMEOUT_MS);
-        http.addHeader("Content-Type", "image/jpeg");
-        http.addHeader("X-Device-Id", cfgDeviceId);
-        http.addHeader("X-Api-Key", cfgApiKey);
-        http.addHeader("X-Trigger", triggerReason);
-        http.addHeader("X-Distance-Mm", String(distanceMm));
-        http.addHeader("X-Battery-Mv", String(vbatMv));
-        http.addHeader("X-Rssi", String(WiFi.RSSI()));
-        http.addHeader("X-Fw-Version", FW_VERSION_FULL);
+        http->setTimeout(HTTP_CLOUD_TIMEOUT_MS);
+        http->addHeader("Content-Type", "image/jpeg");
+        http->addHeader("X-Device-Id", cfgDeviceId);
+        http->addHeader("X-Api-Key", cfgApiKey);
+        http->addHeader("X-Trigger", triggerReason);
+        http->addHeader("X-Distance-Mm", String(distanceMm));
+        http->addHeader("X-Battery-Mv", String(reportedMv));
+        http->addHeader("X-Battery-Valid", bt.valid ? "1" : "0");
+        http->addHeader("X-Solar-Charging", bt.solarCharging ? "1" : "0");
+        http->addHeader("X-Raw-D3-Mv", String(bt.rawD3Mv));
+        http->addHeader("X-Rssi", String(WiFi.RSSI()));
+        http->addHeader("X-Fw-Version", FW_VERSION_FULL);
 
         esp_task_wdt_reset();
-        outCode = http.POST(fb->buf, fb->len);
-        outBody = http.getString();
-        http.end();
+        outCode = http->POST(fb->buf, fb->len);
+        outBody = http->getString();
+        http->end();
         esp_task_wdt_reset();
 
         logPrintf("[UPLOAD] Attempt %d -> HTTP %d (%u bytes): %s\n",
@@ -1508,14 +1517,20 @@ bool captureAndUpload(const String& triggerReason, int distanceMm, int vbatMv) {
 void runHeartbeat(int vbatMv) {
     if (!connectWiFiFast()) return;
 
+    BatteryTelemetry bt = readBatteryTelemetry();
+    int reportedMv = bt.valid ? bt.vbatMv : (vbatMv >= 2800 ? vbatMv : 0);
+
     String payload;
     {
         JsonDocument req;
-        req["device_id"]  = cfgDeviceId;
-        req["battery_mv"] = vbatMv;
-        req["rssi"]       = WiFi.RSSI();
-        req["fw_version"] = FW_VERSION_FULL;
-        req["boot_count"] = rtcBootCount;
+        req["device_id"]      = cfgDeviceId;
+        req["battery_mv"]     = reportedMv;
+        req["battery_valid"]  = bt.valid;
+        req["solar_charging"] = bt.solarCharging;
+        req["raw_d3_mv"]      = bt.rawD3Mv;
+        req["rssi"]           = WiFi.RSSI();
+        req["fw_version"]     = FW_VERSION_FULL;
+        req["boot_count"]     = rtcBootCount;
         serializeJson(req, payload);
     }
 
@@ -1628,7 +1643,9 @@ static void startMdnsAndLiveServer() {
         info["live_feed"]          = true;
         info["snap_path"]          = "/snap";
         info["upload_path"]        = "/upload";
-        info["battery_mv"]         = bt.vbatMv;
+        info["battery_mv"]         = bt.valid ? bt.vbatMv : 0;
+        info["battery_pct"]        = bt.pct;
+        info["battery_valid"]      = bt.valid;
         info["raw_d3_mv"]          = bt.rawD3Mv;
         info["solar_charging"]     = bt.solarCharging;
         info["deep_sleep_enabled"] = (DEEP_SLEEP_ENABLED != 0);

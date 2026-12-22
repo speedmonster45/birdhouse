@@ -245,6 +245,10 @@ struct FeederStatus: Codable {
     var lastSeen: TimeInterval = 0
     var batteryMv: Int = 0
     var batteryPct: Int = 0
+    var batteryValid: Bool = false
+    var solarCharging: Bool = false
+    var rawD3Mv: Int = 0
+    var powerState: String = "usb"
     var rssi: Int = 0
     var fwVersion: String = "unknown"
     var snapshotRequested: Bool = false
@@ -257,12 +261,45 @@ struct FeederStatus: Codable {
     var hasLatestFrame: Bool = false
     var latestImageUrl: String = ""
 
+    var hasValidBattery: Bool {
+        batteryValid || (batteryMv >= 2800 && batteryMv <= 4450)
+    }
+
+    var voltageString: String {
+        String(format: "%.2f V", Double(batteryMv) / 1000.0)
+    }
+
+    var rawD3VoltageString: String {
+        String(format: "%.2f V", Double(rawD3Mv) / 1000.0)
+    }
+
+    var shortPowerBadge: String {
+        if hasValidBattery {
+            return solarCharging ? "☀️ \(batteryPct)%" : "🔋 \(batteryPct)%"
+        }
+        return "🔌 USB"
+    }
+
+    var solarStatusLabel: String {
+        if hasValidBattery {
+            return solarCharging ? "Solar Charging" : "Battery Standby"
+        }
+        if rawD3Mv > 0 {
+            return "USB / Check D3 (\(rawD3VoltageString))"
+        }
+        return "USB Power (No Divider)"
+    }
+
     enum CodingKeys: String, CodingKey {
         case deviceId = "device_id"
         case online
         case lastSeen = "last_seen"
         case batteryMv = "battery_mv"
         case batteryPct = "battery_pct"
+        case batteryValid = "battery_valid"
+        case solarCharging = "solar_charging"
+        case rawD3Mv = "raw_d3_mv"
+        case powerState = "power_state"
         case rssi
         case fwVersion = "fw_version"
         case snapshotRequested = "snapshot_requested"
@@ -285,6 +322,23 @@ struct FeederStatus: Codable {
         lastSeen = try c.decodeIfPresent(TimeInterval.self, forKey: .lastSeen) ?? 0
         batteryMv = try c.decodeIfPresent(Int.self, forKey: .batteryMv) ?? 0
         batteryPct = try c.decodeIfPresent(Int.self, forKey: .batteryPct) ?? 0
+        if let bv = try? c.decode(Bool.self, forKey: .batteryValid) {
+            batteryValid = bv
+        } else if let bvi = try? c.decode(Int.self, forKey: .batteryValid) {
+            batteryValid = bvi != 0
+        } else {
+            batteryValid = (batteryMv >= 2800 && batteryMv <= 4450)
+        }
+        if let sc = try? c.decode(Bool.self, forKey: .solarCharging) {
+            solarCharging = sc
+        } else if let sci = try? c.decode(Int.self, forKey: .solarCharging) {
+            solarCharging = sci != 0
+        } else {
+            solarCharging = false
+        }
+        rawD3Mv = try c.decodeIfPresent(Int.self, forKey: .rawD3Mv) ?? 0
+        powerState = try c.decodeIfPresent(String.self, forKey: .powerState)
+            ?? (solarCharging ? "solar_charging" : (batteryValid ? "battery" : "usb"))
         rssi = try c.decodeIfPresent(Int.self, forKey: .rssi) ?? 0
         fwVersion = try c.decodeIfPresent(String.self, forKey: .fwVersion) ?? "unknown"
         if let sr = try? c.decode(Bool.self, forKey: .snapshotRequested) {
@@ -412,6 +466,33 @@ struct LocalFeederInfoResponse: Codable {
     let rssi: Int
     let apiUrl: String
     let liveFeed: Bool
+    let batteryMv: Int?
+    let batteryPct: Int?
+    let batteryValid: Bool?
+    let rawD3Mv: Int?
+    let solarCharging: Bool?
+    let deepSleepEnabled: Bool?
+
+    var hasValidBattery: Bool {
+        if let bv = batteryValid { return bv }
+        if let mv = batteryMv { return mv >= 2800 && mv <= 4450 }
+        return false
+    }
+
+    var resolvedBatteryPct: Int {
+        if let pct = batteryPct, hasValidBattery { return pct }
+        if let mv = batteryMv, hasValidBattery {
+            return max(0, min(100, (mv - 3300) * 100 / 900))
+        }
+        return 0
+    }
+
+    var shortPowerBadge: String {
+        if hasValidBattery {
+            return (solarCharging ?? false) ? "☀️ \(resolvedBatteryPct)%" : "🔋 \(resolvedBatteryPct)%"
+        }
+        return "🔌 USB"
+    }
 
     enum CodingKeys: String, CodingKey {
         case ip, rssi
@@ -419,6 +500,12 @@ struct LocalFeederInfoResponse: Codable {
         case fwVersion = "fw_version"
         case apiUrl = "api_url"
         case liveFeed = "live_feed"
+        case batteryMv = "battery_mv"
+        case batteryPct = "battery_pct"
+        case batteryValid = "battery_valid"
+        case rawD3Mv = "raw_d3_mv"
+        case solarCharging = "solar_charging"
+        case deepSleepEnabled = "deep_sleep_enabled"
     }
 }
 

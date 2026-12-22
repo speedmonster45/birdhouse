@@ -1016,8 +1016,17 @@ function renderAll() {
   document.getElementById("stat-gate-hint").textContent = `Strict ≥ ${confPct}% AI match gate`;
   document.getElementById("stat-rejected").textContent =
     (state.analytics?.rejected_count || 0) + (state.showcaseActive ? 14 : 0);
-  document.getElementById("stat-battery").textContent = st.battery_pct ? `${st.battery_pct}%` : "USB";
-  document.getElementById("stat-rssi").textContent = st.rssi ? `${st.rssi} dBm Wi-Fi` : "Direct USB-C Demo Mode";
+  const batEl = document.getElementById("stat-battery");
+  const rssiEl = document.getElementById("stat-rssi");
+  if (st.battery_valid && st.battery_mv > 0) {
+    batEl.textContent = st.solar_charging ? `☀️ ${st.battery_pct}%` : `🔋 ${st.battery_pct}%`;
+    const volts = (st.battery_mv / 1000).toFixed(2);
+    const solarTxt = st.solar_charging ? "Solar Charging" : "Battery";
+    rssiEl.textContent = st.rssi ? `${solarTxt} · ${volts}V · ${st.rssi} dBm` : `${solarTxt} · ${volts}V`;
+  } else {
+    batEl.textContent = "🔌 USB";
+    rssiEl.textContent = st.rssi ? `${st.rssi} dBm Wi-Fi · No VBAT div` : "Direct USB-C Power";
+  }
 
   renderRejectBanner();
   renderWebLiveCamera(st);
@@ -1408,14 +1417,19 @@ function renderLifeListAndTrackers(sightings, lifelist) {
 }
 
 function renderTelemetry(st, confPct) {
+  const batText = st.battery_valid && st.battery_mv > 0
+    ? `${st.battery_pct}% (${(st.battery_mv / 1000).toFixed(2)} V)`
+    : (st.raw_d3_mv > 0 ? `USB / No Divider (D3: ${(st.raw_d3_mv / 1000).toFixed(2)} V)` : "USB-C / No VBAT Divider");
+  const solarText = st.battery_valid
+    ? (st.solar_charging ? "☀️ Charging (Solar Active)" : "🔋 Battery Standby")
+    : "Check 100kΩ/100kΩ D3 Midpoint";
   const rows = [
     ["Active Feeder ID", st.device_id || state.activeDeviceId || DEFAULT_DEVICE_ID],
     ["Connection", st.online ? "Online" : "USB Bench / Deep Sleep"],
-    ["Battery", st.battery_mv ? `${st.battery_pct}% (${st.battery_mv} mV)` : "USB-C / No VBAT Divider"],
+    ["Battery", batText],
+    ["Solar Status", solarText],
     ["Wi-Fi Signal", st.rssi ? `${st.rssi} dBm` : "No u.FL Antenna / USB Mode"],
     ["Firmware", `v${st.fw_version || "1.0.0"}`],
-    ["Active AI Match Gate", `≥ ${confPct}%`],
-    ["Frames Auto-Filtered", `${st.rejected_count || 0}`],
     ["Last Contact", st.last_seen ? new Date(st.last_seen * 1000).toLocaleString() : "Never"]
   ];
   document.getElementById("telemetry-rows").innerHTML = rows
@@ -1442,7 +1456,9 @@ function renderWebLiveCamera(st) {
   const isOnline = Boolean(st?.online || state.lanStreamActive);
   dot.classList.toggle("idle", !isOnline);
   if (pill) {
-    const batTxt = st?.battery_mv ? ` · ${st.battery_pct}%` : "";
+    const batTxt = st?.battery_valid && st?.battery_mv
+      ? ` · ${st.solar_charging ? "☀️" : "🔋"} ${st.battery_pct}%`
+      : "";
     const rssiTxt = st?.rssi ? ` · ${st.rssi} dBm` : "";
     pill.textContent = state.lanStreamActive
       ? `LIVE LAN · ${ipInput?.value?.trim() || devId}`

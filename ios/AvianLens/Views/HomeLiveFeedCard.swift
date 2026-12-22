@@ -109,22 +109,20 @@ struct HomeLiveFeedCard: View {
                         .foregroundColor(p.accent)
                 }
 
-                if feed.isFavorite {
-                    Label("Favorite", systemImage: "star.fill")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(Color(hex: 0xB45309))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(Color(hex: 0xFBBF24).opacity(0.22))
-                        .clipShape(Capsule())
-                }
-
                 Spacer()
 
                 if let info = feederInfo {
-                    Text("\(info.rssi) dBm")
+                    Text("\(info.shortPowerBadge) · \(info.rssi) dBm")
                         .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                         .foregroundColor(p.inkSoft)
+                        .lineLimit(1)
+                } else if store.feederStatus.lastSeen > 0 {
+                    Text(store.feederStatus.rssi != 0
+                         ? "\(store.feederStatus.shortPowerBadge) · \(store.feederStatus.rssi) dBm"
+                         : store.feederStatus.shortPowerBadge)
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(p.inkSoft)
+                        .lineLimit(1)
                 }
 
                 Button {
@@ -379,18 +377,6 @@ struct HomeLiveFeedCard: View {
                         Task { await store.refreshAll() }
                     } label: {
                         Text("Save Feeder")
-                            .font(.system(size: 12, weight: .bold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8.5)
-                            .background(p.sageBg)
-                            .foregroundColor(p.sageInk)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }
-                } else {
-                    Button {
-                        openHoneIn(for: feed)
-                    } label: {
-                        Label("Hone In", systemImage: "viewfinder")
                             .font(.system(size: 12, weight: .bold))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8.5)

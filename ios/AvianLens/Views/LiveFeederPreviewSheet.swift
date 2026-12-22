@@ -62,10 +62,198 @@ struct LiveFeederPreviewSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    // Auto-Discovered Feeders on Home Wi-Fi (_avianlens._tcp)
+                    // Live Feed Viewport FIRST so "Hone In" opens straight to the camera (Pinch/Double-Tap to Zoom up to 4x!)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(Color(hex: 0x0E1B18))
+                            .frame(minHeight: 290)
+
+                        if let img = currentImage {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFit()
+                                .scaleEffect(zoomScale)
+                                .offset(panOffset)
+                                .gesture(
+                                    MagnificationGesture()
+                                        .onChanged { value in
+                                            let next = min(max(lastZoomScale * value, 1.0), 4.0)
+                                            zoomScale = next
+                                            if next <= 1.01 { panOffset = .zero; lastPanOffset = .zero }
+                                        }
+                                        .onEnded { _ in
+                                            lastZoomScale = zoomScale
+                                        }
+                                )
+                                .simultaneousGesture(
+                                    DragGesture()
+                                        .onChanged { value in
+                                            guard zoomScale > 1.01 else { return }
+                                            panOffset = CGSize(
+                                                width: lastPanOffset.width + value.translation.width,
+                                                height: lastPanOffset.height + value.translation.height
+                                            )
+                                        }
+                                        .onEnded { _ in
+                                            lastPanOffset = panOffset
+                                        }
+                                )
+                                .onTapGesture(count: 2) {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                        if zoomScale > 1.05 {
+                                            resetZoom()
+                                        } else {
+                                            zoomScale = 2.5
+                                            lastZoomScale = 2.5
+                                        }
+                                    }
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                                .padding(4)
+                        } else {
+                            VStack(spacing: 10) {
+                                Image(systemName: "video.badge.waveform")
+                                    .font(.system(size: 36))
+                                    .foregroundColor(Color(hex: 0x7BA399))
+                                Text(statusText)
+                                    .font(.system(size: 13))
+                                    .foregroundColor(Color(hex: 0xB8CEC8))
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, 20)
+                            }
+                        }
+
+                        // Live overlay pill + Solar/Power & RSSI badge + Zoom indicator
+                        if currentImage != nil {
+                            VStack {
+                                HStack {
+                                    HStack(spacing: 6) {
+                                        Circle()
+                                            .fill(isStreaming ? Color(hex: 0xEF4444) : p.amber)
+                                            .frame(width: 8, height: 8)
+                                        Text(isStreaming ? "LIVE · \(lastLatencyMs)ms · \(lastFrameBytes / 1024)KB" : "PAUSED")
+                                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                            .foregroundColor(.white)
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(Color.black.opacity(0.68))
+                                    .clipShape(Capsule())
+
+                                    Spacer()
+
+                                    if let info = feederInfo {
+                                        Text("\(info.shortPowerBadge) · \(info.rssi) dBm")
+                                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(Color.black.opacity(0.68))
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                                .padding(10)
+
+                                Spacer()
+
+                                HStack {
+                                    if zoomScale > 1.05 {
+                                        Button {
+                                            withAnimation(.spring(response: 0.25)) {
+                                                resetZoom()
+                                            }
+                                        } label: {
+                                            Text(String(format: "%.1fx · Reset Zoom", zoomScale))
+                                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                                .foregroundColor(.white)
+                                                .padding(.horizontal, 9)
+                                                .padding(.vertical, 5)
+                                                .background(Color.black.opacity(0.72))
+                                                .clipShape(Capsule())
+                                        }
+                                    } else {
+                                        Text("Pinch or double-tap to hone in")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundColor(.white.opacity(0.85))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 4)
+                                            .background(Color.black.opacity(0.55))
+                                            .clipShape(Capsule())
+                                    }
+                                    Spacer()
+                                }
+                                .padding(10)
+                            }
+                        }
+                    }
+                    .clipped()
+
+                    if let errorText {
+                        Text(errorText)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(.red)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.red.opacity(0.08))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+
+                    // Primary Camera Actions right under the video
+                    HStack(spacing: 10) {
+                        Button {
+                            isStreaming.toggle()
+                            if isStreaming {
+                                startStreamLoop()
+                            } else {
+                                streamTask?.cancel()
+                            }
+                        } label: {
+                            Label(isStreaming ? "Pause Feed" : "Resume Feed", systemImage: isStreaming ? "pause.fill" : "play.fill")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(p.surfaceAlt)
+                                .foregroundColor(p.ink)
+                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(p.border, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 11))
+                        }
+
+                        Button {
+                            Task { await fetchSingleFrame() }
+                        } label: {
+                            Label("Snap Frame", systemImage: "camera.viewfinder")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(p.surfaceAlt)
+                                .foregroundColor(p.ink)
+                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(p.border, lineWidth: 1))
+                                .clipShape(RoundedRectangle(cornerRadius: 11))
+                        }
+                    }
+
+                    // 1-Tap Snap & Identify Bird on Backend
+                    Button {
+                        Task { await triggerUploadAndClassify() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isUploading { ProgressView().tint(.white) }
+                            Image(systemName: "sparkles")
+                            Text(isUploading ? "Identifying Bird..." : "Snap & Identify Bird Now")
+                                .font(.system(size: 14, weight: .bold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(isUploading ? p.inkSoft.opacity(0.4) : p.accent)
+                        .foregroundColor(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .disabled(isUploading || cameraAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    // Compact Camera Switcher & Stream Rate Card below the viewport
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("FEEDERS ON YOUR WI-FI")
+                            Text("CAMERA & STREAM MODE")
                                 .font(.system(size: 10.5, weight: .bold))
                                 .foregroundColor(p.inkSoft)
                             Spacer()
@@ -176,7 +364,7 @@ struct LiveFeederPreviewSheet: View {
 
                         if AppEnvironment.isDevApp {
                             HStack(spacing: 8) {
-                                TextField("Dev Local Camera IP (e.g. 192.168.86.153)", text: $cameraAddress)
+                                TextField("Dev Local Camera IP (e.g. 192.168.86.157)", text: $cameraAddress)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .keyboardType(.URL)
@@ -211,194 +399,6 @@ struct LiveFeederPreviewSheet: View {
                     .background(p.surface)
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(p.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 14))
-
-                    // Live Feed Viewport (Pinch or Double-Tap to Hone In / Zoom up to 4x!)
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 16)
-                            .fill(Color(hex: 0x0E1B18))
-                            .frame(minHeight: 280)
-
-                        if let img = currentImage {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFit()
-                                .scaleEffect(zoomScale)
-                                .offset(panOffset)
-                                .gesture(
-                                    MagnificationGesture()
-                                        .onChanged { value in
-                                            let next = min(max(lastZoomScale * value, 1.0), 4.0)
-                                            zoomScale = next
-                                            if next <= 1.01 { panOffset = .zero; lastPanOffset = .zero }
-                                        }
-                                        .onEnded { _ in
-                                            lastZoomScale = zoomScale
-                                        }
-                                )
-                                .simultaneousGesture(
-                                    DragGesture()
-                                        .onChanged { value in
-                                            guard zoomScale > 1.01 else { return }
-                                            panOffset = CGSize(
-                                                width: lastPanOffset.width + value.translation.width,
-                                                height: lastPanOffset.height + value.translation.height
-                                            )
-                                        }
-                                        .onEnded { _ in
-                                            lastPanOffset = panOffset
-                                        }
-                                )
-                                .onTapGesture(count: 2) {
-                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                                        if zoomScale > 1.05 {
-                                            resetZoom()
-                                        } else {
-                                            zoomScale = 2.5
-                                            lastZoomScale = 2.5
-                                        }
-                                    }
-                                }
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
-                                .padding(4)
-                        } else {
-                            VStack(spacing: 10) {
-                                Image(systemName: "video.badge.waveform")
-                                    .font(.system(size: 36))
-                                    .foregroundColor(Color(hex: 0x7BA399))
-                                Text(statusText)
-                                    .font(.system(size: 13))
-                                    .foregroundColor(Color(hex: 0xB8CEC8))
-                                    .multilineTextAlignment(.center)
-                                    .padding(.horizontal, 20)
-                            }
-                        }
-
-                        // Live overlay pill + RSSI badge + Zoom indicator
-                        if currentImage != nil {
-                            VStack {
-                                HStack {
-                                    HStack(spacing: 6) {
-                                        Circle()
-                                            .fill(isStreaming ? Color(hex: 0xEF4444) : p.amber)
-                                            .frame(width: 8, height: 8)
-                                        Text(isStreaming ? "LIVE · \(lastLatencyMs)ms · \(lastFrameBytes / 1024)KB" : "PAUSED")
-                                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                            .foregroundColor(.white)
-                                    }
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(Color.black.opacity(0.68))
-                                    .clipShape(Capsule())
-
-                                    Spacer()
-
-                                    if let info = feederInfo {
-                                        Text("\(info.deviceId) · \(info.rssi) dBm")
-                                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                            .foregroundColor(.white)
-                                            .padding(.horizontal, 9)
-                                            .padding(.vertical, 5)
-                                            .background(Color.black.opacity(0.68))
-                                            .clipShape(Capsule())
-                                    }
-                                }
-                                .padding(10)
-
-                                Spacer()
-
-                                HStack {
-                                    if zoomScale > 1.05 {
-                                        Button {
-                                            withAnimation(.spring(response: 0.25)) {
-                                                resetZoom()
-                                            }
-                                        } label: {
-                                            Text(String(format: "%.1fx · Reset Zoom", zoomScale))
-                                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                                .foregroundColor(.white)
-                                                .padding(.horizontal, 9)
-                                                .padding(.vertical, 5)
-                                                .background(Color.black.opacity(0.72))
-                                                .clipShape(Capsule())
-                                        }
-                                    } else {
-                                        Text("Pinch or double-tap to hone in")
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .foregroundColor(.white.opacity(0.85))
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(Color.black.opacity(0.55))
-                                            .clipShape(Capsule())
-                                    }
-                                    Spacer()
-                                }
-                                .padding(10)
-                            }
-                        }
-                    }
-                    .clipped()
-
-                    if let errorText {
-                        Text(errorText)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundColor(.red)
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.red.opacity(0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }
-
-                    // Controls Row
-                    HStack(spacing: 10) {
-                        Button {
-                            isStreaming.toggle()
-                            if isStreaming {
-                                startStreamLoop()
-                            } else {
-                                streamTask?.cancel()
-                            }
-                        } label: {
-                            Label(isStreaming ? "Pause Feed" : "Resume Feed", systemImage: isStreaming ? "pause.fill" : "play.fill")
-                                .font(.system(size: 13.5, weight: .bold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 11)
-                                .background(p.surfaceAlt)
-                                .foregroundColor(p.ink)
-                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(p.border, lineWidth: 1))
-                                .clipShape(RoundedRectangle(cornerRadius: 11))
-                        }
-
-                        Button {
-                            Task { await fetchSingleFrame() }
-                        } label: {
-                            Label("Snap Frame", systemImage: "camera.viewfinder")
-                                .font(.system(size: 13.5, weight: .bold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 11)
-                                .background(p.surfaceAlt)
-                                .foregroundColor(p.ink)
-                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(p.border, lineWidth: 1))
-                                .clipShape(RoundedRectangle(cornerRadius: 11))
-                        }
-                    }
-
-                    // 1-Tap Snap & Identify Bird on Backend
-                    Button {
-                        Task { await triggerUploadAndClassify() }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if isUploading { ProgressView().tint(.white) }
-                            Image(systemName: "sparkles")
-                            Text(isUploading ? "Identifying Bird..." : "Snap & Identify Bird Now")
-                                .font(.system(size: 14, weight: .bold))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
-                        .background(isUploading ? p.inkSoft.opacity(0.4) : p.accent)
-                        .foregroundColor(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                    }
-                    .disabled(isUploading || cameraAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     // Solar Deep-Sleep Check-In Info & Fallback
                     if networkGuard.canRemoteControlActiveFeeder {

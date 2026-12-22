@@ -52,6 +52,7 @@ final class AvianLensStore: ObservableObject {
     @Published var feederStatus: FeederStatus = FeederStatus()
     @Published var hubConnected: Bool = false
     @Published var isRefreshing: Bool = false
+    @Published var isCheckingOta: Bool = false
     @Published var lastRejected: RejectedPreview?
     @Published var toastMessage: String?
     @Published var alertTitle: String?
@@ -199,25 +200,26 @@ final class AvianLensStore: ObservableObject {
     }
 
     var headerSubtitle: String {
-        let gatePct = Int(minConfidencePct.rounded())
         if !networkGuard.isConnected {
             return "Offline • Song Catching Active"
         }
         if !networkGuard.isOnWiFi {
             if networkGuard.activeUsesCloudHub {
-                let stateText = hubConnected ? "Cloud Synced" : "Cellular"
-                return "\(stateText) • Viewing Anywhere • Gate ≥ \(gatePct)%"
+                if hubConnected && feederStatus.lastSeen > 0 {
+                    return "Cloud • \(feederStatus.shortPowerBadge) • v\(feederStatus.fwVersion)"
+                }
+                return "Cellular • Cloud Sync Ready"
             }
-            return "Cellular • On-the-Go Birding • Gate ≥ \(gatePct)%"
+            return "Cellular • On-the-Go Birding"
         }
         if hubConnected && feederStatus.lastSeen > 0 {
-            let stateText = feederStatus.online ? "Connected" : "Idle"
-            return "\(stateText) • v\(feederStatus.fwVersion) • Gate ≥ \(gatePct)%"
+            let stateText = feederStatus.online ? "Online" : "Sleep"
+            return "\(stateText) • \(feederStatus.shortPowerBadge) • v\(feederStatus.fwVersion)"
         }
         if let active = networkGuard.activeFeeder {
-            return "\(active.displayName) • Gate ≥ \(gatePct)%"
+            return "\(active.displayName) • Home Wi-Fi"
         }
-        return "Ready • Gate ≥ \(gatePct)%"
+        return "Backyard Sanctuary Ready"
     }
 
     // MARK: - Refresh & Sync
@@ -497,6 +499,29 @@ final class AvianLensStore: ObservableObject {
     }
 
     // MARK: - Strictly LAN-Authorized Feeder Remote Control Actions
+
+    func checkForFeederFirmwareUpdate() async {
+        guard !isCheckingOta else { return }
+        isCheckingOta = true
+        defer { isCheckingOta = false }
+
+        if networkGuard.isOnWiFi,
+           let host = networkGuard.preferredLiveFeed?.cameraHost,
+           !host.isEmpty,
+           let url = try? LocalNetworkGuard.validateLiveCameraPreviewURL(host) {
+            do {
+                _ = try await api.triggerLocalOtaCheck(cameraURL: url)
+                showToast("Feeder checking for OTA update now...")
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                await refreshAll()
+                return
+            } catch {
+                // Fall through to cloud status refresh if feeder is currently sleeping
+            }
+        }
+        await refreshAll()
+        showToast("Feeder auto-checks for OTA updates on its next check-in (currently v\(feederStatus.fwVersion)).")
+    }
 
     func queueRemoteSnapshot() async {
         do {

@@ -218,7 +218,10 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 admin1_region TEXT DEFAULT 'NC',
                 notify_squirrels INTEGER DEFAULT 0,
                 min_confidence REAL DEFAULT 0.85,
-                rejected_count INTEGER DEFAULT 0
+                rejected_count INTEGER DEFAULT 0,
+                solar_charging INTEGER DEFAULT 0,
+                battery_valid INTEGER DEFAULT 0,
+                raw_d3_mv INTEGER DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS push_tokens (
@@ -303,6 +306,9 @@ def init_db(db_path: Optional[Path] = None) -> None:
         ensure_column(conn, "sightings", "owner_user_id", "TEXT DEFAULT ''")
         ensure_column(conn, "feeder_status", "min_confidence", "REAL DEFAULT 0.85")
         ensure_column(conn, "feeder_status", "rejected_count", "INTEGER DEFAULT 0")
+        ensure_column(conn, "feeder_status", "solar_charging", "INTEGER DEFAULT 0")
+        ensure_column(conn, "feeder_status", "battery_valid", "INTEGER DEFAULT 0")
+        ensure_column(conn, "feeder_status", "raw_d3_mv", "INTEGER DEFAULT 0")
         ensure_column(conn, "push_tokens", "user_id", "TEXT DEFAULT ''")
         ensure_column(conn, "push_tokens", "token_type", "TEXT DEFAULT 'expo'")
         ensure_column(conn, "push_tokens", "apns_env", "TEXT DEFAULT 'production'")

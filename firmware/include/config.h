@@ -4,7 +4,7 @@
 // FIRMWARE IDENTITY & BLE / SOFTAP PROVISIONING CONSTANTS
 // ============================================================================
 #ifndef FW_VERSION
-#define FW_VERSION             "1.1.0"
+#define FW_VERSION             "1.1.1"
 #endif
 #define BLE_DEVICE_PREFIX      "AvianLens-"
 #define BLE_SERVICE_UUID       "7a9c1000-4b2e-4f8a-9c31-1e2d3f4a5b60"

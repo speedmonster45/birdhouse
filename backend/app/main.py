@@ -2124,6 +2124,9 @@ async def ingest_frame(
     x_trigger: str = Header(default="bird_perch"),
     x_distance_mm: int = Header(default=0),
     x_battery_mv: int = Header(default=0),
+    x_battery_valid: Optional[str] = Header(default=None),
+    x_solar_charging: Optional[str] = Header(default=None),
+    x_raw_d3_mv: int = Header(default=0),
     x_rssi: int = Header(default=0),
     x_fw_version: str = Header(default="unknown"),
 ):
@@ -2143,19 +2146,33 @@ async def ingest_frame(
 
     base_url = PUBLIC_BASE_URL or str(request.base_url).rstrip("/")
 
+    bat_valid = (
+        str(x_battery_valid).strip().lower() in ("1", "true", "yes")
+        if x_battery_valid is not None
+        else (2800 <= x_battery_mv <= 4450)
+    )
+    solar_chg = (
+        str(x_solar_charging).strip().lower() in ("1", "true", "yes")
+        if x_solar_charging is not None
+        else (bat_valid and x_battery_mv >= 4120)
+    )
+
     with get_conn() as conn:
         conn.execute(
             """
-            INSERT INTO feeder_status(device_id, last_seen, battery_mv, rssi, fw_version, snapshot_requested)
-            VALUES (?, ?, ?, ?, ?, 0)
+            INSERT INTO feeder_status(device_id, last_seen, battery_mv, battery_valid, solar_charging, raw_d3_mv, rssi, fw_version, snapshot_requested)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
             ON CONFLICT(device_id) DO UPDATE SET
                 last_seen=excluded.last_seen,
                 battery_mv=excluded.battery_mv,
+                battery_valid=excluded.battery_valid,
+                solar_charging=excluded.solar_charging,
+                raw_d3_mv=excluded.raw_d3_mv,
                 rssi=excluded.rssi,
                 fw_version=excluded.fw_version,
                 snapshot_requested=0
             """,
-            (x_device_id, now, x_battery_mv, x_rssi, x_fw_version),
+            (x_device_id, now, x_battery_mv, int(bat_valid), int(solar_chg), x_raw_d3_mv, x_rssi, x_fw_version),
         )
         dev_row = conn.execute(
             "SELECT cooldown_sec, country_iso3, admin1_region, min_confidence FROM feeder_status WHERE device_id=?",
@@ -2288,6 +2305,9 @@ class HeartbeatPayload(BaseModel):
     rssi: int
     fw_version: str = "unknown"
     boot_count: int = 0
+    battery_valid: Optional[bool] = None
+    solar_charging: Optional[bool] = None
+    raw_d3_mv: int = 0
 
 
 @app.post("/api/v1/feeder/heartbeat")
@@ -2300,6 +2320,17 @@ def feeder_heartbeat(
     now = int(time.time())
     base_url = PUBLIC_BASE_URL or str(request.base_url).rstrip("/")
 
+    bat_valid = (
+        bool(payload.battery_valid)
+        if payload.battery_valid is not None
+        else (2800 <= payload.battery_mv <= 4450)
+    )
+    solar_chg = (
+        bool(payload.solar_charging)
+        if payload.solar_charging is not None
+        else (bat_valid and payload.battery_mv >= 4120)
+    )
+
     with get_conn() as conn:
         row = conn.execute(
             "SELECT snapshot_requested, cooldown_sec FROM feeder_status WHERE device_id=?",
@@ -2310,11 +2341,14 @@ def feeder_heartbeat(
 
         conn.execute(
             """
-            INSERT INTO feeder_status(device_id, last_seen, battery_mv, rssi, fw_version, boot_count, snapshot_requested)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO feeder_status(device_id, last_seen, battery_mv, battery_valid, solar_charging, raw_d3_mv, rssi, fw_version, boot_count, snapshot_requested)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(device_id) DO UPDATE SET
                 last_seen=excluded.last_seen,
                 battery_mv=excluded.battery_mv,
+                battery_valid=excluded.battery_valid,
+                solar_charging=excluded.solar_charging,
+                raw_d3_mv=excluded.raw_d3_mv,
                 rssi=excluded.rssi,
                 fw_version=excluded.fw_version,
                 boot_count=excluded.boot_count
@@ -2323,6 +2357,9 @@ def feeder_heartbeat(
                 payload.device_id,
                 now,
                 payload.battery_mv,
+                int(bat_valid),
+                int(solar_chg),
+                int(payload.raw_d3_mv or 0),
                 payload.rssi,
                 payload.fw_version,
                 payload.boot_count,
@@ -2753,6 +2790,23 @@ def get_latest_any_feeder_frame():
     )
 
 
+def _compute_power_fields(row_dict: dict) -> dict:
+    mv = int(row_dict.get("battery_mv") or 0)
+    raw_d3 = int(row_dict.get("raw_d3_mv") or 0)
+    bat_valid = bool(row_dict.get("battery_valid")) or (2800 <= mv <= 4450)
+    solar_chg = bool(row_dict.get("solar_charging")) and bat_valid
+    pct = max(0, min(100, int((mv - 3300) / 900 * 100))) if bat_valid and mv > 0 else 0
+    power_state = "solar_charging" if solar_chg else ("battery" if bat_valid else "usb")
+    return {
+        "battery_mv": mv,
+        "battery_pct": pct,
+        "battery_valid": bat_valid,
+        "solar_charging": solar_chg,
+        "raw_d3_mv": raw_d3,
+        "power_state": power_state,
+    }
+
+
 @app.get("/api/v1/feeder/active")
 def get_active_feeder():
     """Auto-discovers the most recently active feeder so web & app never rely on hardcoded 'feeder-01'."""
@@ -2767,6 +2821,10 @@ def get_active_feeder():
                 "online": False,
                 "battery_mv": 0,
                 "battery_pct": 0,
+                "battery_valid": False,
+                "solar_charging": False,
+                "raw_d3_mv": 0,
+                "power_state": "usb",
                 "rssi": 0,
                 "fw_version": "unknown",
                 "last_seen": 0,
@@ -2785,13 +2843,12 @@ def get_active_feeder():
             "SELECT seed_low FROM sightings WHERE device_id=? ORDER BY timestamp DESC LIMIT 1",
             (dev_id,),
         ).fetchone()
-    mv = row["battery_mv"] or 0
-    pct = max(0, min(100, int((mv - 3200) / (4180 - 3200) * 100))) if mv > 0 else 0
+    row_dict = dict(row)
     has_frame = _latest_frame_path(dev_id).exists()
     return {
-        **dict(row),
+        **row_dict,
+        **_compute_power_fields(row_dict),
         "online": (int(time.time()) - (row["last_seen"] or 0)) < 3600,
-        "battery_pct": pct,
         "seed_low": bool(low_row["seed_low"]) if low_row else False,
         "has_latest_frame": has_frame,
         "latest_image_url": f"/api/v1/feeder/latest/{dev_id}.jpg" if has_frame else "",
@@ -2815,6 +2872,10 @@ def get_feeder_status(device_id: str):
             "online": False,
             "battery_mv": 0,
             "battery_pct": 0,
+            "battery_valid": False,
+            "solar_charging": False,
+            "raw_d3_mv": 0,
+            "power_state": "usb",
             "rssi": 0,
             "fw_version": "unknown",
             "snapshot_requested": False,
@@ -2827,12 +2888,11 @@ def get_feeder_status(device_id: str):
             "has_latest_frame": has_frame,
             "latest_image_url": f"/api/v1/feeder/latest/{device_id}.jpg" if has_frame else "",
         }
-    mv = row["battery_mv"]
-    pct = max(0, min(100, int((mv - 3200) / (4180 - 3200) * 100))) if mv > 0 else 0
+    row_dict = dict(row)
     return {
-        **dict(row),
+        **row_dict,
+        **_compute_power_fields(row_dict),
         "online": (int(time.time()) - row["last_seen"]) < 3600,
-        "battery_pct": pct,
         "seed_low": bool(low_row["seed_low"]) if low_row else False,
         "has_latest_frame": has_frame,
         "latest_image_url": f"/api/v1/feeder/latest/{device_id}.jpg" if has_frame else "",
@@ -2848,12 +2908,11 @@ def list_local_feeders(request: Request, x_api_key: str = Header(default="")):
         rows = conn.execute("SELECT * FROM feeder_status ORDER BY last_seen DESC").fetchall()
     out = []
     for row in rows:
-        mv = row["battery_mv"]
-        pct = max(0, min(100, int((mv - 3200) / (4180 - 3200) * 100))) if mv > 0 else 0
+        row_dict = dict(row)
         out.append({
-            **dict(row),
+            **row_dict,
+            **_compute_power_fields(row_dict),
             "online": (now - row["last_seen"]) < 3600,
-            "battery_pct": pct,
         })
     return out
 
